@@ -1,6 +1,12 @@
 #!/bin/sh
 [ -e "/etc/webui/openwall.conf" ] && . /etc/webui/openwall.conf
 
+# Before anything is read off the camera: a disabled sender has no use for it.
+if [ "$openwall_enabled" != "true" ]; then
+	echo "Sending to Openwall is not enabled"
+	exit 1
+fi
+
 . /var/www/cgi-bin/p/flash.sh
 flash_size=$(flash_bytes | awk '{print $1/1048576}')
 fw_variant=$(grep "BUILD_OPTION" /etc/os-release | cut -d= -f2 | tr -d '"')
@@ -17,14 +23,9 @@ else
 fi
 
 sensor=$(fw_printenv -n sensor)
-streamer=$(basename $(ipcinfo --streamer))
+streamer=$(basename "$(ipcinfo --streamer)")
 temperature=$(ipcinfo --temp)
 uptime=$(uptime | sed -r 's/^.+ up ([^,]+), .+$/\1/')
-
-if [ "$openwall_enabled" != "true" ]; then
-	echo "Sending to Openwall is not enabled"
-	exit 1
-fi
 
 # The picture is the camera's own keyframe in HEIF, never a JPEG. The wall
 # stores what it is sent byte for byte and hands visitors that same keyframe to
@@ -87,8 +88,24 @@ fi
 # it intact to a mirror with a 301 -- in Russia the TSPU freezes an upload to
 # it after the first 20-odd kilobytes -- and decides which networks and which
 # mirror itself, so no mirror is named here.
+#
+# Following the 301 is not enough on its own: it has to arrive. curl sends
+# Expect: 100-continue by itself only for a body over 1 MB, and a snapshot is a
+# few hundred KB, so the body goes straight after the headers, in the same
+# first ~16 KB TLS record. nginx cannot answer until that record is in, and by
+# then the TSPU has frozen the flow: the 301 never comes back, and curl waits
+# out --max-time with 0 bytes received (OpenIPC/firmware#2999). With the header
+# curl sends the headers alone and waits; nginx answers the 301 before reading
+# any body, and the body goes only where the redirect points. Measured on a
+# hi3516av300 through a stand-in that freezes the flow after N bytes up: without
+# it, 20 KB got the 301 back in 2 runs of 5 with the freeze at the origin and
+# not even 80 KB did with it near the camera; with it, 700 bytes did every time.
+# Where nothing redirects, it costs one round trip for the 100 Continue.
+# --expect100-timeout keeps a slow link from running out curl's 1 s default
+# wait and sending the body to the origin after all.
 set -- curl --verbose --connect-timeout 100 --max-time 100 \
-	--location --max-redirs 3 --post301 --post302
+	--location --max-redirs 3 --post301 --post302 \
+	-H "Expect: 100-continue" --expect100-timeout 5
 
 if [ "$openwall_proxy" = "true" ] && [ -e "/etc/webui/proxy.conf" ]; then
 	. /etc/webui/proxy.conf
@@ -120,6 +137,10 @@ set -- "$@" -F "file=@${snapshot};type=image/heif"
 # The command line is not echoed. It carries --proxy-user, and this runs from
 # cron, so the credential went wherever that camera sends its cron output. The
 # two notification senders each dropped the same echo for the same reason.
+#
+# curl's own status, not 0: a run that uploaded nothing has to say so to
+# whoever ran it. --fail-with-body makes the wall's own refusals -- a 408, a
+# 429 -- count as that too, and still prints what the wall said.
+set -- "$@" --fail-with-body
 "$@"
-
-exit 0
+exit $?
