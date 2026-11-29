@@ -6049,6 +6049,17 @@
 			}
 			HELD[MARK] = mheld;
 			if (mheld.anchor) panel.pad(mheld, box, () => placers[MARK]);
+			// WHY IT IS THERE AND WHAT MAKES IT GO, which is the question a
+			// thing with no cross raises. Nothing here guesses at the licence:
+			// this panel is only reachable while the camera reports drawing
+			// the mark, and it draws one only when it is unlicensed and more
+			// than one line or picture is on the video.
+			const why = el('p', 'mj-live-hint');
+			why.textContent = 'The camera adds this mark because it has no ' +
+				'licence and more than one item is on the picture. It goes ' +
+				'when only one item is left, or once the camera is licensed. ' +
+				'It can be moved, but not removed.';
+			box.appendChild(why);
 		}
 
 		const held = HELD[0];
@@ -6622,10 +6633,17 @@
 				// broken rather than as a thing that is not offered, and a
 				// cross that explained itself in a tooltip would still be a
 				// button somebody presses first and reads second.
+				//
+				// NOT CALLED A LOGO. It appears the moment a second item does,
+				// and a picture is the usual second item — so it was a second
+				// "Logo" chip arriving with the one just added, the one of the
+				// two without a cross, and it read as a logo that could not be
+				// deleted (#759). Why it is there and what makes it go are
+				// said in its panel, which selecting it opens.
 				if (markShown()) {
-					const c = chip('Logo', 'OpenIPC', sel.t === 'mark');
-					c.b.title = 'Drag it anywhere on the picture. ' +
-						'It cannot be removed.';
+					const c = chip('Mark', 'OpenIPC', sel.t === 'mark');
+					c.b.title = 'OpenIPC’s mark. It can be moved, ' +
+						'not removed.';
 					c.b.addEventListener('click', () => pick({ t: 'mark' }));
 					chips.appendChild(c.wrap);
 				}
@@ -7505,6 +7523,10 @@
 		}
 
 		function shown() {
+			// The mark has no line to read a name from, and falling through to
+			// the generic word put "Overlay" over the panel of the one item
+			// whose name is known.
+			if (overlay === MARK) return 'OpenIPC';
 			const t = held.template ? held.template.getValue() : '';
 			const d = camNow();
 			const p2 = (n) => String(n).padStart(2, '0');
