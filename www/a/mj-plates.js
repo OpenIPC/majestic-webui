@@ -83,6 +83,7 @@
 		}
 
 		const REASONS = ['kept', 'off', 'aged', 'dropped', 'failed'];
+		let keeping = null;
 
 		return {
 			// An event as /ws/analytics sends it. True when it added a read.
@@ -95,17 +96,24 @@
 					seq: typeof ev.read === 'number' ? ev.read : 0,
 					text: text,
 					chars: chars(ev.chars, glyphs(text).length),
-					score: typeof b[5] === 'number' ? b[5] : 0,
-					vehicle: typeof b[6] === 'number' ? b[6] : 0,
+					// The box's score is not the plate's: the whole plate's
+					// figure waits for the camera's account of the read.
+					score: null,
+					// a box without an id is a read with no vehicle; no box
+					// at all says nothing either way
+					vehicle: b.length ? (typeof b[6] === 'number' ? b[6] : 0) : null,
 					images: null, // not said on the socket: try, and hide on 404
 					pictures: null,
 					agreed: null,
+					agreedCount: null,
+					told: false, // the camera's own account of it not in yet
 					at: now,
 				}, false);
 			},
 			// GET /api/v1/plates. True when it added or changed any.
 			history: function (doc) {
 				if (!doc || !Array.isArray(doc.reads)) return false;
+				keeping = typeof doc.keepingPictures === 'boolean' ? doc.keepingPictures : null;
 				let any = false;
 				for (const r of doc.reads) {
 					if (!r || typeof r.text !== 'string' || !r.text) continue;
@@ -115,21 +123,31 @@
 					const agreed = Array.isArray(r.agreedReads)
 						? r.agreedReads.filter(a => a && typeof a.t === 'number').map(a => ({ at: a.t, conf: pct(a.conf) }))
 						: null;
+					// How many agreed, which the list can be shorter than: it
+					// holds the first and the deciding ones.
+					const count = typeof r.agreed === 'number' && r.agreed > 0 ? r.agreed
+						: agreed && agreed.length ? agreed.length : null;
 					any = put({
 						seq: typeof r.seq === 'number' ? r.seq : 0,
 						text: text,
 						chars: chars(r.chars, glyphs(text).length),
-						score: typeof r.conf === 'number' ? r.conf : 0,
-						vehicle: typeof r.vehicle === 'number' ? r.vehicle : 0,
-						images: r.images === true,
+						score: pct(r.conf),
+						vehicle: typeof r.vehicle === 'number' ? r.vehicle : null,
+						images: typeof r.images === 'boolean' ? r.images : null,
 						pictures: REASONS.indexOf(r.pictures) >= 0 ? r.pictures : null,
 						agreed: agreed && agreed.length ? agreed : null,
+						agreedCount: count,
+						told: true,
 						at: typeof r.t === 'number' && r.t > 0 ? r.t : null,
 					}, true) || any;
 				}
 				return any;
 			},
 			reads: function () { return list.slice(); },
+			// Whether the camera keeps pictures of new reads: what the last
+			// history said, null where it does not say (a build that cannot
+			// make them, or one from before it said).
+			keeping: function () { return keeping; },
 		};
 	}
 
@@ -155,29 +173,34 @@
 			weakText = (ORD[i] || (i + 1) + 'th') + ' character “' + g + '”, ' + low + '%';
 		}
 		let agreedText = null;
-		if (read.agreed) {
-			agreedText = read.agreed.length > 1 ? read.agreed.length + ' reads agreed'
-				: 'one read, ' + FLOOR + '% or surer';
+		const count = read.agreedCount || (read.agreed ? read.agreed.length : 0);
+		if (count > 1) agreedText = count + ' reads agreed';
+		else if (count === 1) {
+			// "sure enough on its own" only when the camera said how sure
+			const c = read.agreed && read.agreed[0] ? read.agreed[0].conf : null;
+			agreedText = c !== null && c >= FLOOR ? 'one read, ' + FLOOR + '% or surer' : 'one read';
 		}
-		const source = read.vehicle
-			? 'Vehicle #' + read.vehicle + ' · found by object detection'
-			: 'No vehicle detected · read where something moved';
+		const source = typeof read.vehicle !== 'number' ? null
+			: read.vehicle
+				? 'Vehicle #' + read.vehicle + ' \u00b7 found by object detection'
+				: 'No vehicle detected \u00b7 read where something moved';
 		let noPictures = null;
-		if (read.images !== true) {
+		// Only when the camera said there are none: an unknown is not a no.
+		if (read.images === false) {
 			noPictures = {
 				off: 'No pictures: they were off when this plate was read',
 				aged: 'No pictures: kept for the last ' + EVIDENCE + ' reads only',
 				dropped: 'No pictures: removed when pictures were turned off',
 				failed: 'No pictures: the camera could not make them',
-			}[read.pictures] || (picturesOn === false ? 'No pictures: they are off' : 'No pictures of this read');
+			}[read.pictures] || 'No pictures of this read';
 		}
 		return {
 			doubtful: doubtful,
-			whole: read.score ? read.score : null,
+			whole: typeof read.score === 'number' ? read.score : null,
 			agreed: agreedText,
 			weakest: weakText,
 			source: source,
-			fallback: !read.vehicle,
+			fallback: read.vehicle === 0,
 			noPictures: noPictures,
 		};
 	}
@@ -186,7 +209,7 @@
 	const FILTERS = [
 		{ id: 'all', label: 'All', test: () => true },
 		{ id: 'doubt', label: 'Check these', test: (r) => describe(r, null).doubtful },
-		{ id: 'fallback', label: 'No vehicle detected', test: (r) => !r.vehicle },
+		{ id: 'fallback', label: 'No vehicle detected', test: (r) => r.vehicle === 0 },
 		{ id: 'nopics', label: 'No pictures', test: (r) => r.images === false },
 	];
 
@@ -331,9 +354,14 @@
 
 		const why = node('div');
 		why.appendChild(node('h4', null, 'Why it was reported'));
-		if (read.agreed && read.agreed.length > 1) {
-			why.appendChild(node('p', null, read.agreed.length + ' separate reads of it gave the same text, so the plate counts as confirmed' +
-				(d.doubtful ? ' — even though none was sure of every character.' : '.')));
+		const count = read.agreedCount || (read.agreed ? read.agreed.length : 0);
+		if (read.agreed && count > 1) {
+			why.appendChild(node('p', null, count + ' separate reads of it gave the same text, so the plate counts as confirmed' +
+				(d.doubtful ? ' \u2014 even though none was sure of every character.' : '.')));
+			if (count > read.agreed.length) {
+				why.appendChild(node('p', 'mj-plates-hint', 'The first ' + (read.agreed.length - 1) +
+					' and the one that decided are shown.'));
+			}
 			const ol = node('ol', 'mj-plates-agreed');
 			for (const a of read.agreed) {
 				const li = node('li');
@@ -344,8 +372,12 @@
 				ol.appendChild(li);
 			}
 			why.appendChild(ol);
-		} else if (read.agreed) {
+		} else if (read.agreed && read.agreed[0].conf !== null && read.agreed[0].conf >= FLOOR) {
 			why.appendChild(node('p', null, 'One read was ' + FLOOR + '% sure or more of a plate in a known format, which is enough on its own.'));
+		} else if (read.agreed) {
+			why.appendChild(node('p', null, 'One read confirmed it.'));
+		} else if (read.told === false) {
+			why.appendChild(node('p', null, 'Asking the camera about this read\u2026'));
 		} else {
 			why.appendChild(node('p', null, 'This camera does not say which reads agreed on it.'));
 		}
@@ -358,9 +390,16 @@
 		const sure = node('div');
 		sure.appendChild(node('h4', null, 'How sure'));
 		sure.appendChild(node('p', null, 'Each character’s own confidence is under it. The whole plate’s is the chance that all of them are right at once, so one weak character pulls it down.'));
-		const known = read.chars.filter(c => c !== null);
-		if (known.length && d.whole !== null) {
-			sure.appendChild(node('p', 'mj-plates-formula', known.join(' × ') + ' % ≈ ' + d.whole + '%'));
+		// Worked out only when every character's figure is known and the
+		// product is the camera's own (to rounding): otherwise it would
+		// explain a number it does not give.
+		const all = read.chars.length && read.chars.every(c => c !== null);
+		if (all && d.whole !== null) {
+			const product = read.chars.reduce((p, c) => p * c / 100, 1);
+			if (Math.abs(product * 100 - d.whole) <= 2) {
+				sure.appendChild(node('p', 'mj-plates-formula',
+					read.chars.map(c => (c / 100).toFixed(2)).join(' \u00d7 ') + ' \u2248 ' + product.toFixed(2) + ' = ' + d.whole + '%'));
+			}
 		}
 		if (d.weakest) sure.appendChild(node('p', 'mj-plates-lowtext', 'Least sure: ' + d.weakest + '.'));
 		cols.appendChild(sure);
@@ -368,10 +407,14 @@
 		const from = node('div');
 		from.appendChild(node('h4', null, 'Where it came from'));
 		const src = node('p', 'mj-plates-src');
-		src.appendChild(icon(d.fallback ? ICON.motion : ICON.car));
-		src.appendChild(node('span', null, d.fallback
-			? 'No vehicle was detected here: the camera looked for a plate where something moved. At night, a car that shows mostly as headlights is often read this way.'
-			: 'Vehicle #' + read.vehicle + ', found by object detection and followed while it moved.'));
+		if (d.source) {
+			src.appendChild(icon(d.fallback ? ICON.motion : ICON.car));
+			src.appendChild(node('span', null, d.fallback
+				? 'No vehicle was detected here: the camera looked for a plate where something moved. At night, a car that shows mostly as headlights is often read this way.'
+				: 'Vehicle #' + read.vehicle + ', found by object detection and followed while it moved.'));
+		} else {
+			src.appendChild(node('span', null, 'This camera does not say.'));
+		}
 		from.appendChild(src);
 		if (d.noPictures) from.appendChild(noPictures(d.noPictures));
 		cols.appendChild(from);
@@ -419,10 +462,7 @@
 		box.appendChild(legend);
 		let history = 'loading'; // then 'ok' or 'failed'
 
-		function picturesOn() {
-			const v = opts.pictures ? opts.pictures() : null;
-			return v === true ? true : v === false ? false : null;
-		}
+		function picturesOn() { return st.keeping(); }
 
 		function paintNotice(on) {
 			while (notice.firstChild) notice.removeChild(notice.firstChild);
@@ -433,14 +473,8 @@
 			notice.appendChild(node('span', null, on
 				? 'Pictures are on: the camera keeps the vehicle and the plate it read for the last ' + EVIDENCE +
 					' reads. Reads made while pictures were off have none — they cannot be taken afterwards.'
-				: 'Pictures are off, so reads have no evidence to check them against. Turn them on to keep the vehicle and the plate for each of the next ' +
+				: 'Pictures are off, so reads have no evidence to check them against. Turn on keeping pictures of the reads in the settings below to keep the vehicle and the plate for each of the next ' +
 					EVIDENCE + ' reads.'));
-			if (!on && opts.showDebug) {
-				const b = node('button', 'btn btn-sm btn-warning', 'Keep pictures');
-				b.type = 'button';
-				b.addEventListener('click', () => opts.showDebug());
-				notice.appendChild(b);
-			}
 		}
 
 		function paintFilters(reads) {
@@ -486,10 +520,12 @@
 			if (d.agreed) l1.appendChild(node('span', 'mj-plates-muted', d.agreed));
 			meta.appendChild(l1);
 			if (d.weakest) meta.appendChild(node('div', 'mj-plates-lowtext', 'Least sure: ' + d.weakest));
-			const src = node('div', 'mj-plates-src');
-			src.appendChild(icon(d.fallback ? ICON.motion : ICON.car));
-			src.appendChild(node('span', null, d.source));
-			meta.appendChild(src);
+			if (d.source) {
+				const src = node('div', 'mj-plates-src');
+				src.appendChild(icon(d.fallback ? ICON.motion : ICON.car));
+				src.appendChild(node('span', null, d.source));
+				meta.appendChild(src);
+			}
 			main.appendChild(meta);
 
 			const pics = node('div', 'mj-plates-pics');
@@ -545,12 +581,18 @@
 			list.scrollTop = top;
 		}
 
+		// One request at a time, so an older answer never lands on a newer
+		// one; a refresh asked for meanwhile runs when it is done.
+		let inflight = false, queued = false;
 		function load() {
-			return fetch('/api/v1/plates', { credentials: 'same-origin' })
+			if (inflight) { queued = true; return; }
+			inflight = true;
+			fetch('/api/v1/plates', { credentials: 'same-origin' })
 				.then(r => r.ok ? r.json() : Promise.reject(new Error(String(r.status))))
 				.then(doc => {
 					if (closed) return;
-					if (history !== 'ok') history = doc && Array.isArray(doc.reads) ? 'ok' : 'failed';
+					if (doc && Array.isArray(doc.reads)) history = 'ok';
+					else if (history === 'loading') history = 'failed';
 					st.history(doc);
 					paint();
 				})
@@ -558,14 +600,19 @@
 					if (closed) return;
 					if (history === 'loading') history = 'failed';
 					paint();
+				})
+				.then(() => {
+					inflight = false;
+					if (queued && !closed) { queued = false; load(); }
 				});
 		}
 
 		// A live read is asked of the camera again a moment later: the
-		// socket does not carry its agreeing reads or its pictures.
+		// socket does not carry its agreeing reads or its pictures. A
+		// history that failed once is asked again all the same.
 		let again = null;
 		function soon() {
-			if (again || history === 'failed') return;
+			if (again) return;
 			again = setTimeout(() => { again = null; if (!closed) load(); }, 800);
 		}
 
@@ -600,6 +647,8 @@
 
 		return {
 			repaint: paint,
+			// after a save: whether pictures are kept may have changed
+			refresh: load,
 			destroy: function () {
 				closed = true;
 				if (again) clearTimeout(again);

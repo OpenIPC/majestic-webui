@@ -27,7 +27,10 @@ group('a read is kept, newest first, and the clearing event is not a read');
 	check('and the read stays listed', s.reads().length === 1);
 	s.offer(plate('X001XX799'), 4000);
 	check('newest first', s.reads()[0].text === 'X001XX799' && s.reads()[1].text === 'A123BC77');
-	check('score and vehicle are carried', s.reads()[0].score === 87 && s.reads()[0].vehicle === 5);
+	check('the vehicle is carried', s.reads()[0].vehicle === 5);
+	// the box's score is the detector's, not the plate's: the whole plate's
+	// figure waits for the camera's account of the read
+	check('the box score is not taken for the plate\'s', s.reads()[0].score === null);
 }
 
 group('other sources, and malformed plates, are not reads');
@@ -38,7 +41,9 @@ group('other sources, and malformed plates, are not reads');
 	check('a plate event without text is not a read', s.offer(plate(''), 1) === false);
 	check('nor with text that is not a string', s.offer(plate(42), 1) === false);
 	check('a plate with no box is still a read', s.offer(plate('A123BC77', { r: [] }), 1) === true);
-	check('and has no score or vehicle', s.reads()[0].score === 0 && s.reads()[0].vehicle === 0);
+	// no box says nothing about a vehicle either way
+	check('and its vehicle is unknown, not none', s.reads()[0].score === null && s.reads()[0].vehicle === null &&
+		P.describe(s.reads()[0], null).source === null);
 }
 
 group('the same read arriving twice is one read; the same plate later is another');
@@ -165,19 +170,45 @@ group('a read from a camera that says which reads agreed and why it has no pictu
 	check('a read with pictures has no reason', s2.noPictures === null);
 	check('pushed out by newer reads', P.describe(aged, true).noPictures === 'No pictures: kept for the last 12 reads only');
 	check('a reason it does not know is not shown as one', odd.pictures === null &&
-		P.describe(odd, true).noPictures === 'No pictures of this read' &&
-		P.describe(odd, false).noPictures === 'No pictures: they are off');
+		P.describe(odd, true).noPictures === 'No pictures of this read');
 	check('a camera without the fields leaves them unknown', aged.agreed === null && P.describe(aged, true).agreed === null);
+	check('the camera says whether it keeps pictures; this one did not', st.keeping() === null);
 }
 {
 	// live first, then the camera's account fills in what the socket lacks
 	const st = P.store();
 	st.offer({ src: 'plate', active: true, text: 'K881MT00', chars: [99, 99, 99, 99, 99, 99, 99, 99], read: 9, r: [[1, 2, 3, 4, 2, 97, 0]] }, 1795900000000);
 	const live = st.reads()[0];
-	check('a live read does not know its agreeing reads or its pictures yet', live.agreed === null && live.images === null);
+	check('a live read does not know its agreeing reads or its pictures yet', live.agreed === null && live.images === null &&
+		live.told === false);
 	check('the history then fills them in', st.history({ reads: [{ seq: 9, t: 1795900000000, text: 'K881MT00', conf: 97,
 		chars: [99, 99, 99, 99, 99, 99, 99, 99], vehicle: 0, images: true, pictures: 'kept', agreedReads: [{ t: 1795900000000, conf: 97 }] }] }));
-	check('and the row has them', st.reads()[0].images === true && st.reads()[0].agreed.length === 1);
+	check('and the row has them', st.reads()[0].images === true && st.reads()[0].agreed.length === 1 &&
+		st.reads()[0].told === true);
+}
+
+group('what the camera did not say is not said for it');
+{
+	const st = P.store();
+	st.history({ keepingPictures: false, reads: [
+		// an older camera: no images, no vehicle
+		{ seq: 7, t: 1795900000000, text: 'A123BC77', conf: 97, chars: [99, 99, 99, 99, 99, 99, 99, 99] },
+		// one read, not sure enough on its own to say "90% or surer"
+		{ seq: 6, t: 1795899990000, text: 'B222BB22', conf: 60, chars: [99, 99, 99, 60, 99, 99, 99, 99], vehicle: 4,
+			images: false, pictures: 'off', agreed: 1, agreedReads: [{ t: 1795899990000, conf: 60 }] },
+		// twelve agreed, eight listed: the first seven and the deciding one
+		{ seq: 5, t: 1795899980000, text: 'C333CC33', conf: 30, chars: [90, 90, 90, 70, 90, 90, 90, 90], vehicle: 0,
+			images: true, pictures: 'kept', agreed: 12,
+			agreedReads: [1, 2, 3, 4, 5, 6, 7, 12].map(i => ({ t: 1795899970000 + i * 100, conf: 30 })) },
+	] });
+	const [old, one, many] = st.reads();
+	check('the camera says it does not keep pictures now', st.keeping() === false);
+	check('an older camera\'s read: pictures unknown, so no reason claimed', old.images === null && P.describe(old, false).noPictures === null);
+	check('and its vehicle unknown, so no source claimed', old.vehicle === null && P.describe(old, false).source === null);
+	check('nor counted as a read with no vehicle', !P.describe(old, false).fallback);
+	check('one read below the floor is not called sure', P.describe(one, false).agreed === 'one read');
+	check('the true count, not the listed one', P.describe(many, true).agreed === '12 reads agreed' && many.agreed.length === 8);
+	check('a fallback read is one with vehicle 0', P.describe(many, true).fallback);
 }
 
 group('what plate reading is missing');
