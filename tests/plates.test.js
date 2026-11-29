@@ -136,6 +136,50 @@ group('a read whose time is not known says so, and goes last');
 	check('a document that is not one is ignored', s.history({}) === false && s.history(null) === false);
 }
 
+group('a read from a camera that says which reads agreed and why it has no pictures');
+{
+	const st = P.store();
+	st.history({ reads: [
+		{ seq: 5, t: 1795900000000, text: 'T618HE00', conf: 33, chars: [96, 93, 88, 54, 91, 90, 97, 98], vehicle: 650,
+			images: false, pictures: 'off', agreed: 2, agreedReads: [{ t: 1795899999000, conf: 35 }, { t: 1795900000000, conf: 33 }] },
+		{ seq: 4, t: 1795899990000, text: 'A512KM00', conf: 97, chars: [99, 99, 99, 99, 99, 99, 99, 99], vehicle: 0,
+			images: true, pictures: 'kept', agreed: 1, agreedReads: [{ t: 1795899990000, conf: 97 }] },
+		{ seq: 3, t: 1795899980000, text: 'B730OP00', conf: 98, chars: [99, 99, 99, 99, 99, 99, 99, 99], vehicle: 3,
+			images: false, pictures: 'aged' },
+		{ seq: 2, t: 1795899970000, text: 'E204XA00', conf: 98, chars: [99, 99, 99, 99, 99, 99, 99, 99], vehicle: 3,
+			images: false, pictures: 'something new' },
+	] });
+	const [doubt, sure, aged, odd] = st.reads();
+	check('the reads that agreed are kept', doubt.agreed.length === 2 && doubt.agreed[0].conf === 35);
+	const d = P.describe(doubt, true);
+	check('a weak glyph makes it one to check', d.doubtful);
+	check('the whole plate is the camera\'s score', d.whole === 33);
+	check('two reads agreed', d.agreed === '2 reads agreed');
+	check('the least sure glyph is named by place', d.weakest === '4th character \u201c8\u201d, 54%');
+	check('it came from a vehicle', !d.fallback && d.source.indexOf('Vehicle #650') === 0);
+	check('no pictures because they were off', d.noPictures === 'No pictures: they were off when this plate was read');
+	const s2 = P.describe(sure, true);
+	check('a sure read is not one to check', !s2.doubtful && s2.weakest === null);
+	check('one read sure on its own says so', s2.agreed === 'one read, 90% or surer');
+	check('no vehicle: read where something moved', s2.fallback && s2.source.indexOf('No vehicle detected') === 0);
+	check('a read with pictures has no reason', s2.noPictures === null);
+	check('pushed out by newer reads', P.describe(aged, true).noPictures === 'No pictures: kept for the last 12 reads only');
+	check('a reason it does not know is not shown as one', odd.pictures === null &&
+		P.describe(odd, true).noPictures === 'No pictures of this read' &&
+		P.describe(odd, false).noPictures === 'No pictures: they are off');
+	check('a camera without the fields leaves them unknown', aged.agreed === null && P.describe(aged, true).agreed === null);
+}
+{
+	// live first, then the camera's account fills in what the socket lacks
+	const st = P.store();
+	st.offer({ src: 'plate', active: true, text: 'K881MT00', chars: [99, 99, 99, 99, 99, 99, 99, 99], read: 9, r: [[1, 2, 3, 4, 2, 97, 0]] }, 1795900000000);
+	const live = st.reads()[0];
+	check('a live read does not know its agreeing reads or its pictures yet', live.agreed === null && live.images === null);
+	check('the history then fills them in', st.history({ reads: [{ seq: 9, t: 1795900000000, text: 'K881MT00', conf: 97,
+		chars: [99, 99, 99, 99, 99, 99, 99, 99], vehicle: 0, images: true, pictures: 'kept', agreedReads: [{ t: 1795900000000, conf: 97 }] }] }));
+	check('and the row has them', st.reads()[0].images === true && st.reads()[0].agreed.length === 1);
+}
+
 group('what plate reading is missing');
 {
 	check('nothing, with detection on and vehicles asked for', P.missing({

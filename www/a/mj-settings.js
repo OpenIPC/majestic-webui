@@ -10680,8 +10680,18 @@
 		// Pictures of a read are kept only while lpr.debug is on; a live read
 		// is asked for them then, and the list is redrawn when a save turns
 		// it on or off.
+		// Pictures exist only where this camera offers lpr.debug (a build
+		// with a JPEG encoder); elsewhere the list says nothing of them.
+		const debugField = () => (state.fields || []).find(f => f.dot === 'lpr.debug') || null;
 		const live = P.mount(list, {
-			pictures: () => !!(state.config.lpr && state.config.lpr.debug === true),
+			pictures: () => debugField() ? !!(state.config.lpr && state.config.lpr.debug === true) : null,
+			showDebug: () => {
+				const f = debugField();
+				if (!f) return;
+				const at = f.p || f.control;
+				if (at && at.scrollIntoView) at.scrollIntoView({ behavior: 'smooth', block: 'center' });
+				if (f.control) f.control.focus();
+			},
 		});
 		// For a recorder: the plates in the picture itself. Only where this
 		// camera's templates know the codes, which its schema says.

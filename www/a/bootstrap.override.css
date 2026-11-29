@@ -3690,6 +3690,9 @@ button.mj-osd-chip,
 
 .mj-plates-box {
 	margin: 0.25rem 0 1rem;
+	display: flex;
+	flex-direction: column;
+	gap: 0.75rem;
 }
 
 .mj-plates-empty {
@@ -3698,37 +3701,163 @@ button.mj-osd-chip,
 	margin: 0.25rem 0;
 }
 
+.mj-plates-filters {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+
+.mj-plates-filter {
+	min-height: 2.25rem;
+	padding: 0 0.875rem;
+	border-radius: 999px;
+	border: 1px solid var(--bs-border-color);
+	background: transparent;
+	color: var(--bs-body-color);
+	font-size: 0.875rem;
+}
+
+.mj-plates-filter[aria-pressed="true"] {
+	border-color: var(--bs-primary);
+	background: rgba(var(--bs-primary-rgb), 0.15);
+}
+
+.mj-plates-count {
+	color: var(--bs-secondary-color);
+	font-variant-numeric: tabular-nums;
+}
+
+/* Whether the camera keeps pictures now: what explains the rows without. */
+.mj-plates-notice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.75rem;
+	padding: 0.625rem 0.875rem;
+	border-radius: var(--bs-border-radius);
+	font-size: 0.875rem;
+}
+
+.mj-plates-notice > span {
+	flex: 1 1 20rem;
+}
+
+.mj-plates-notice-on {
+	background: rgba(var(--bs-primary-rgb), 0.12);
+}
+
+.mj-plates-notice-off {
+	background: rgba(var(--bs-warning-rgb), 0.14);
+}
+
+.mj-plates-ico {
+	flex: 0 0 auto;
+}
+
 .mj-plates-list {
 	list-style: none;
 	padding: 0;
 	margin: 0;
-	max-height: 30rem;
+	max-height: 36rem;
 	overflow-y: auto;
+	border: 1px solid var(--bs-border-color);
+	border-radius: var(--bs-border-radius);
 }
 
-.mj-plates-list li {
+.mj-plates-list:empty {
+	display: none;
+}
+
+.mj-plates-list > li + li {
+	border-top: 1px solid var(--bs-border-color);
+}
+
+.mj-plates-row {
 	display: flex;
-	align-items: center;
 	flex-wrap: wrap;
-	gap: 0.75rem;
-	padding: 0.25rem 0;
-	border-bottom: 1px solid var(--bs-border-color);
+	align-items: center;
+	gap: 0.75rem 1.25rem;
+	padding: 0.75rem 1rem;
 }
 
-.mj-plates-time,
-.mj-plates-meta {
+.mj-plates-when {
+	flex: 0 0 5.5rem;
+	display: flex;
+	flex-direction: column;
+	font-variant-numeric: tabular-nums;
+}
+
+.mj-plates-time {
+	font-family: var(--bs-font-monospace);
+	font-size: 0.875rem;
+}
+
+.mj-plates-ago,
+.mj-plates-muted {
 	color: var(--bs-secondary-color);
 	font-size: 0.8125rem;
-	font-variant-numeric: tabular-nums;
+}
+
+.mj-plates-cell {
+	flex: 0 0 10.5rem;
+}
+
+.mj-plates-info {
+	flex: 1 1 13rem;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: 0.25rem;
+	font-size: 0.875rem;
+}
+
+.mj-plates-line,
+.mj-plates-src {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.375rem;
+}
+
+/* The icon beside its words, however they wrap. */
+.mj-plates-src {
+	flex-wrap: nowrap;
+	align-items: flex-start;
+	color: var(--bs-secondary-color);
+}
+
+.mj-plates-src .mj-plates-ico {
+	margin-top: 0.15em;
+}
+
+.mj-plates-whole {
+	font-weight: 500;
+}
+
+.mj-plates-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.375rem;
+	padding: 0.0625rem 0.5rem;
+	border-radius: 999px;
+	background: rgba(var(--bs-warning-rgb), 0.18);
+	color: var(--mj-plates-amber);
+	font-size: 0.75rem;
+	font-weight: 600;
+}
+
+.mj-plates-badge .mj-plates-ico {
+	width: 12px;
+	height: 12px;
 }
 
 .mj-plates-text {
 	display: inline-flex;
 	align-items: flex-end;
 	gap: 2px;
-	padding: 0.15rem 0.4rem 0.2rem;
+	padding: 0.35rem 0.5rem 0.3rem;
 	border: 1px solid var(--bs-border-color);
-	border-radius: 3px;
+	border-radius: 4px;
 	background: var(--bs-body-bg);
 }
 
@@ -3743,47 +3872,185 @@ button.mj-osd-chip,
 }
 
 .mj-plates-g {
-	font: 600 1rem/1 var(--bs-font-monospace);
+	font: 600 1.125rem/1 var(--bs-font-monospace);
 	text-align: center;
-	min-width: 0.6em;
+	min-width: 0.65em;
+}
+
+.mj-plates-text-lg {
+	gap: 0.375rem;
+	padding: 0.625rem 0.75rem 0.5rem;
+	align-self: flex-start;
+}
+
+.mj-plates-text-lg .mj-plates-g {
+	font-size: 2rem;
+	min-width: 1.6rem;
+}
+
+.mj-plates-pct {
+	font: 0.75rem/1 var(--bs-font-monospace);
+	color: var(--bs-secondary-color);
+	text-align: center;
 }
 
 .mj-plates-bar {
+	display: block;
 	height: 3px;
+	min-width: 0.65em;
 	border-radius: 2px;
-	background: #4ea97b;
+	background: #3fb27f;
+}
+
+/* Amber, not red: told apart from the green by lightness too. */
+:root {
+	--mj-plates-amber: #8a5a00;
+}
+
+[data-bs-theme="dark"] {
+	--mj-plates-amber: #f5c26b;
 }
 
 .mj-plates-bar.mj-plates-low {
-	background: #c9a227;
+	background: #f0a33a;
 }
 
 /* A glyph the camera gave no confidence for: neither sure nor unsure. */
 .mj-plates-bar.mj-plates-unknown {
-	background: var(--bs-secondary-bg);
+	background: rgba(var(--bs-body-color-rgb), 0.35);
 }
 
-.mj-plates-doubt .mj-plates-meta {
-	color: #c9a227;
+.mj-plates-g.mj-plates-low,
+.mj-plates-pct.mj-plates-low,
+.mj-plates-lowtext {
+	color: var(--mj-plates-amber);
 }
 
 .mj-plates-pics {
+	flex: 0 0 auto;
 	display: inline-flex;
-	gap: 0.4rem;
+	gap: 0.5rem;
 	margin-left: auto;
 }
 
 .mj-plates-pic img {
 	display: block;
-	height: 3.25rem;
+	height: 3.5rem;
 	width: auto;
-	border-radius: 3px;
+	border-radius: 4px;
 	border: 1px solid var(--bs-border-color);
 	background: #000;
 }
 
 .mj-plates-pic.mj-plates-vehicle img {
 	height: 4.5rem;
+}
+
+/* Where pictures would be: why there are none. */
+.mj-plates-nopics {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.625rem;
+	max-width: 16rem;
+	min-height: 3.5rem;
+	box-sizing: border-box;
+	padding: 0.375rem 0.75rem;
+	border: 1px dashed var(--bs-border-color);
+	border-radius: 4px;
+	color: var(--bs-secondary-color);
+	font-size: 0.8125rem;
+	line-height: 1.35;
+}
+
+.mj-plates-more {
+	align-self: flex-start;
+	min-height: 2rem;
+	padding: 0;
+	border: 0;
+	background: transparent;
+	color: var(--bs-link-color);
+	font-size: 0.8125rem;
+	text-decoration: underline;
+}
+
+.mj-plates-details {
+	display: flex;
+	flex-direction: column;
+	gap: 1rem;
+	padding: 0.25rem 1rem 1.25rem;
+	font-size: 0.875rem;
+}
+
+.mj-plates-detail-cols {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+	gap: 1.25rem;
+}
+
+.mj-plates-detail-cols h4 {
+	margin: 0 0 0.5rem;
+	font-size: 0.75rem;
+	font-weight: 600;
+	letter-spacing: 0.08em;
+	text-transform: uppercase;
+	color: var(--bs-secondary-color);
+}
+
+.mj-plates-detail-cols p {
+	margin: 0 0 0.5rem;
+}
+
+.mj-plates-agreed {
+	list-style: none;
+	padding: 0;
+	margin: 0 0 0.5rem;
+	border: 1px solid var(--bs-border-color);
+	border-radius: 4px;
+}
+
+.mj-plates-agreed li {
+	display: flex;
+	justify-content: space-between;
+	gap: 0.75rem;
+	padding: 0.375rem 0.625rem;
+	font-family: var(--bs-font-monospace);
+}
+
+.mj-plates-agreed li + li {
+	border-top: 1px solid var(--bs-border-color);
+}
+
+.mj-plates-formula {
+	font-family: var(--bs-font-monospace);
+	font-size: 0.8125rem;
+	overflow-wrap: anywhere;
+}
+
+.mj-plates-hint {
+	color: var(--bs-secondary-color);
+	font-size: 0.8125rem;
+}
+
+.mj-plates-legend {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem 1.5rem;
+	color: var(--bs-secondary-color);
+	font-size: 0.8125rem;
+}
+
+.mj-plates-legend > span {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.5rem;
+}
+
+.mj-plates-legend .mj-plates-bar {
+	width: 1rem;
+}
+
+.mj-plates-legend-note {
+	flex: 1 1 100%;
 }
 
 /* The person the head is following (ptz.track): drawn over the detector's own
