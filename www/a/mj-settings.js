@@ -6053,7 +6053,7 @@
 			// thing with no cross raises. Nothing here guesses at the licence:
 			// this panel is only reachable while the camera reports drawing
 			// the mark, and it draws one only when it is unlicensed and more
-			// than one line or picture is on the video (#759).
+			// than one line or picture is on the video.
 			const why = el('p', 'mj-live-hint');
 			why.textContent = 'The camera adds this mark because it has no ' +
 				'licence and more than one item is on the picture. It goes ' +
@@ -7525,7 +7525,7 @@
 		function shown() {
 			// The mark has no line to read a name from, and falling through to
 			// the generic word put "Overlay" over the panel of the one item
-			// whose name is known (#759).
+			// whose name is known.
 			if (overlay === MARK) return 'OpenIPC';
 			const t = held.template ? held.template.getValue() : '';
 			const d = camNow();
