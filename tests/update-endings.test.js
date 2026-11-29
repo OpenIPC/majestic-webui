@@ -262,8 +262,8 @@ group('the camera\'s own ending is the end of the run');
 
 // The gate: nothing the camera says is acted on once a write is known to have
 // started. It can be wrong about a detached child; the flash cannot be undone.
-// A write is the updater's own heading for a partition, or flashcp's progress:
-// "Protected: flashing" alone no longer means one (see below).
+// A write is the updater's own heading for a partition, or flashcp's progress;
+// "Protected: flashing" alone is not one (see below).
 {
 	const r = start().feed(PROTECTED, '\nKernel\n', 'Erasing block: 1/64 (1%)\r').say(INCOMPLETE);
 	check('mid-flash, the camera\'s ending does not stand the reader down',
@@ -285,8 +285,8 @@ group('the camera\'s own ending is the end of the run');
 // #404 in the majestic tracker, as the reporter's SSC338Q sent it. The updater
 // says "Protected", starts moving its flash phase into RAM, and is OOM-killed
 // there with nothing written; the camera says the upgrade did not complete.
-// The page used to hold "Protected" as a write, keep the warning, and close on
-// "the flash carries on from RAM" right under the camera's own denial.
+// That is the end of the run: no warning, no reboot watch, and no "the flash
+// carries on from RAM" under the camera's own word.
 {
 	const r = start().feed('\nKernel\t19:14:29 2026-11-26\nRootFS\tmaster+2c494ee, 2026-11-26\n',
 		'\nFirmware\nDownload from https://example.invalid/openipc.ssc338q-nor-lite-split.tgz\n',

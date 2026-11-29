@@ -24,19 +24,17 @@
 	const flashMarker = /Protected: flashing|Stopping web server before flashing|Flashing from RAM|Kernel updated|RootFS updated/i;
 	let sawFlash = false;
 
-	// A write that has actually begun, which "Protected: flashing" no longer
-	// means: the updater now moves its flash phase into RAM after saying it, and
-	// that move can fail with nothing written. On a 92 MB SSC338Q the OOM killer
-	// took the updater right there, the camera said "Upgrade did not complete",
-	// and the page, holding sawFlash, kept warning about a flash that never
-	// started and closed on "the flash carries on from RAM" (#404 in the majestic
-	// tracker).
+	// A write that has actually begun. "Protected: flashing" is not one: the
+	// updater prints it before moving its flash phase into RAM, and that move
+	// can fail with nothing written -- on a 92 MB SSC338Q the OOM killer takes
+	// the updater right there and the camera reports "Upgrade did not complete"
+	// (#404 in the majestic tracker).
 	//
-	// So the line is drawn at what the updater prints on the way into a write:
-	// the heading of a partition it is about to write (a whole line, unlike the
-	// "Kernel<TAB>…" rows of the table the run opens with), flashcp's three
+	// A write has begun once the updater prints what it prints on the way into
+	// one: the heading of a partition it is about to write (a whole line, unlike
+	// the "Kernel<TAB>…" rows of the table the run opens with), flashcp's three
 	// passes, flash_eraseall's and ubiupdatevol's progress, an "… updated" line,
-	// and the RAM root's own "flashing from RAM". Only this gates what the camera
+	// or the RAM root's own "flashing from RAM". Only this gates what the camera
 	// says about its own ending: once a write has begun, a sentence is not worth
 	// standing a reader down beside a flash that may still be running.
 	const writeMarker = new RegExp([
