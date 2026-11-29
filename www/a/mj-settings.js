@@ -10930,28 +10930,48 @@
 		// without guessing. The channel is the honest answer then, and it is
 		// still an answer — unlike "not set", which was the bug.
 		//
-		// A board may have two lamps, IR and white, each on its own channel,
-		// and the camera reports both pads under this one role. Either is a
-		// lamp on the map; with both, the channels are named and no single
-		// pad is claimed, since which pad is which is again a guess.
+		// A board may have two lamps, IR and white, each on its own channel.
+		// Either is a lamp on the map; with both, the channels are named and
+		// no single pad is claimed, since which pad is which is again a guess.
 		//
 		// `only` ('IR' or 'white') asks about one lamp, for its own row: the
 		// night illuminator's row is the IR channel's, and the white light's
 		// row is the white channel's, which also makes a whiteLightPin left
 		// beside it read as the channel it is ignored for. Without it, any
 		// lamp on a channel -- which is what makes a pad nobody's to pick.
+		//
+		// Two lamps on channels is decided from both channels, not from the
+		// one this row asked about: filtering first made each row see a
+		// single lamp and claim the one pad it found, and the white light
+		// showed the IR lamp's pad (an MC-J86 with white on pwm0 and IR on
+		// pwm1, both rows reading 14).
+		//
+		// The camera names a lamp pad under the role of the key that put it
+		// in its list: a configured backlightPin or whiteLightPin keeps its
+		// own role, and a channel's pad that no key names comes as
+		// backlightPin. So the one lamp's pad is looked for under both
+		// roles -- less the pin of a lamp that is NOT on a channel, which is
+		// a plain switched lamp and cannot be the pad being dimmed.
 		function pwmLamp(only) {
-			const chans = [['IR', 'irLightPwmChannel'],
-				['white', 'whiteLightPwmChannel']]
-				.map(([name, k]) => [name, getDotted(state.config, 'nightMode.' + k)])
-				.filter(([name, ch]) => ch && ch !== 'none' && (!only || name === only));
+			const lamps = [['IR', 'irLightPwmChannel', 'backlightPin'],
+				['white', 'whiteLightPwmChannel', 'whiteLightPin']]
+				.map(([name, k, pinKey]) => [name,
+					getDotted(state.config, 'nightMode.' + k),
+					getDotted(state.config, 'nightMode.' + pinKey)]);
+			const onChannel = ([, ch]) => ch && ch !== 'none';
+			const active = lamps.filter(onChannel);
+			const chans = active.filter(([name]) => !only || name === only);
 			if (!chans.length) return null;
+			const switched = lamps.filter((l) => !onChannel(l))
+				.map(([, , pin]) => Number(pin))
+				.filter((pin) => Number.isInteger(pin));
 			const pads = [];
 			((state.ircutInfo && state.ircutInfo.assigned) || []).forEach((x) => {
 				// Deduplicated, because a lamp pin left set to the pad the
 				// channel took is reported twice and is still one pad. Two
 				// entries naming the same number are not an ambiguity.
-				if (x.role === 'backlightPin' && pads.indexOf(x.pin) < 0) {
+				if ((x.role === 'backlightPin' || x.role === 'whiteLightPin') &&
+						switched.indexOf(x.pin) < 0 && pads.indexOf(x.pin) < 0) {
 					pads.push(x.pin);
 				}
 			});
@@ -10961,7 +10981,7 @@
 				hint: chans.length === 1 ? 'dimmable, on ' + chans[0][1]
 					: 'dimmable: ' + chans.map(([name, ch]) => name + ' on ' + ch)
 						.join(', '),
-				pin: chans.length === 1 && pads.length === 1 ? pads[0] : undefined,
+				pin: active.length === 1 && pads.length === 1 ? pads[0] : undefined,
 			};
 		}
 

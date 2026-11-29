@@ -70,6 +70,36 @@ group('one lamp per row');
 	check('...the white row too', wb && wb.hint === 'dimmable, on pwm9' && wb.pin === undefined, wb);
 }
 
+// An MC-J86 with the white lamp on pwm0 and the IR lamp
+// on pwm1, and both pins also configured. The camera names each pin under its
+// own key's role and adds no channel pad, since both are already named. Each
+// row used to see one lamp, find the single backlightPin pad and claim it, so
+// the white light read 14, the IR lamp's pad.
+group('two lamps, each pin under its own role');
+{
+	const cfg = { irLightPwmChannel: 'pwm1', whiteLightPwmChannel: 'pwm0',
+		backlightPin: 14, whiteLightPin: 13 };
+	const as = [pad(14), { role: 'whiteLightPin', pin: 13 }];
+	const w = lamp(cfg, as, 'white');
+	check('the white row does not claim the IR lamp\'s pad', w && w.pin !== 14, w);
+	check('...it names its channel instead', w && w.pin === undefined &&
+		w.channel === 'pwm0', w);
+	const ir = lamp(cfg, as, 'IR');
+	check('nor does the IR row claim a pad', ir && ir.pin === undefined &&
+		ir.channel === 'pwm1', ir);
+}
+
+// A white lamp on a channel beside an IR lamp that is a plain switched pin: the
+// IR pin is reported as backlightPin, and it is not the pad being dimmed.
+group('one dimmed lamp beside a switched one');
+{
+	const cfg = { whiteLightPwmChannel: 'pwm0', backlightPin: 14, whiteLightPin: 13 };
+	const w = lamp(cfg, [pad(14), { role: 'whiteLightPin', pin: 13 }], 'white');
+	check('the switched IR pin is not the white lamp\'s pad', w && w.pin === 13, w);
+	check('the IR row is not a dimmable lamp', lamp(cfg,
+		[pad(14), { role: 'whiteLightPin', pin: 13 }], 'IR') === null);
+}
+
 group('no lamp');
 {
 	check('no channel is no lamp', lamp({}) === null);
