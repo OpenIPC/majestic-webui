@@ -24,6 +24,28 @@
 	const flashMarker = /Protected: flashing|Stopping web server before flashing|Flashing from RAM|Kernel updated|RootFS updated/i;
 	let sawFlash = false;
 
+	// A write that has actually begun, which "Protected: flashing" no longer
+	// means: the updater now moves its flash phase into RAM after saying it, and
+	// that move can fail with nothing written. On a 92 MB SSC338Q the OOM killer
+	// took the updater right there, the camera said "Upgrade did not complete",
+	// and the page, holding sawFlash, kept warning about a flash that never
+	// started and closed on "the flash carries on from RAM" (#404 in the majestic
+	// tracker).
+	//
+	// So the line is drawn at what the updater prints on the way into a write:
+	// the heading of a partition it is about to write (a whole line, unlike the
+	// "Kernel<TAB>…" rows of the table the run opens with), flashcp's three
+	// passes, flash_eraseall's and ubiupdatevol's progress, an "… updated" line,
+	// and the RAM root's own "flashing from RAM". Only this gates what the camera
+	// says about its own ending: once a write has begun, a sentence is not worth
+	// standing a reader down beside a flash that may still be running.
+	const writeMarker = new RegExp([
+		String.raw`(?:^|\n)(?:Kernel|RootFS|OverlayFS|Firmware \((?:split NOR|combined) image\))[ \t\r]*(?=\n)`,
+		String.raw`Erasing block: *\d|Writing kb: *\d|Verifying kb: *\d|Erasing +\d+ +Kibyte|Written: \d`,
+		String.raw`Kernel updated|RootFS updated|Firmware updated|Flashing from RAM`,
+	].join('|'), 'i');
+	let sawWrite = false;
+
 	// sysupgrade's die() prints "<reason> Aborting.". For a failure before the
 	// first write it now exits without rebooting, which leaves this socket open on
 	// a `tail -F` that will never emit another line — so notice it here rather
@@ -528,6 +550,7 @@
 		// Latch every marker FIRST, then let the readers below run off the flags
 		// rather than off a window that is about to scroll out from under them.
 		if (!sawFlash && flashMarker.test(recent)) sawFlash = true;
+		if (!sawWrite && writeMarker.test(recent)) sawWrite = true;
 		if (!noop && noopMarker.test(recent)) noop = true;
 		if (!sawReboot && rebootMarker.test(recent)) sawReboot = true;
 		if (!logLost && logLostMarker.test(recent)) logLost = true;
@@ -555,7 +578,7 @@
 		// point the camera is going down whatever a message claims, and no
 		// sentence is worth standing a reader down beside a flash that may still
 		// be running.
-		if (!sawFlash && incompleteMarker.test(recent)) {
+		if (!sawWrite && incompleteMarker.test(recent)) {
 			stopWaiting('danger', videoLostMarker.test(recent)
 				? 'The upgrade did not complete and the camera could not restart its video — see the log below. Reboot the camera.'
 				: 'The upgrade did not complete — see the log below. The camera restarted its video and is still on the firmware it started with.');
@@ -625,6 +648,7 @@
 	// the callers.
 	function resetRunState() {
 		sawFlash = false;
+		sawWrite = false;
 		sawReboot = false;
 		logLost = false;
 		sawHandoff = false;

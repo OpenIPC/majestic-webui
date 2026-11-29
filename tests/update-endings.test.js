@@ -262,8 +262,10 @@ group('the camera\'s own ending is the end of the run');
 
 // The gate: nothing the camera says is acted on once a write is known to have
 // started. It can be wrong about a detached child; the flash cannot be undone.
+// A write is the updater's own heading for a partition, or flashcp's progress:
+// "Protected: flashing" alone no longer means one (see below).
 {
-	const r = start().feed(PROTECTED).say(INCOMPLETE);
+	const r = start().feed(PROTECTED, '\nKernel\n', 'Erasing block: 1/64 (1%)\r').say(INCOMPLETE);
 	check('mid-flash, the camera\'s ending does not stand the reader down',
 		/do not power off/i.test(r.status()), r.status());
 	check('mid-flash, the heartbeat stays stopped',
@@ -271,6 +273,35 @@ group('the camera\'s own ending is the end of the run');
 	r.close();
 	check('mid-flash, the reboot watch still runs',
 		r.env.pings > 0, 'pings=' + r.env.pings);
+}
+
+// The heading alone is enough: it is printed on the way into the write.
+{
+	const r = start().feed(PROTECTED, '\nFirmware (split NOR image)\n').say(INCOMPLETE);
+	check('a partition heading holds the gate shut',
+		/do not power off/i.test(r.status()), r.status());
+}
+
+// #404 in the majestic tracker, as the reporter's SSC338Q sent it. The updater
+// says "Protected", starts moving its flash phase into RAM, and is OOM-killed
+// there with nothing written; the camera says the upgrade did not complete.
+// The page used to hold "Protected" as a write, keep the warning, and close on
+// "the flash carries on from RAM" right under the camera's own denial.
+{
+	const r = start().feed('\nKernel\t19:14:29 2026-11-26\nRootFS\tmaster+2c494ee, 2026-11-26\n',
+		'\nFirmware\nDownload from https://example.invalid/openipc.ssc338q-nor-lite-split.tgz\n',
+		'Received and unpacked\n', PROTECTED, '\nMoving the flash phase into RAM\n').say(INCOMPLETE);
+	check('a move into RAM that died is not a flash: the run ends',
+		/did not complete/.test(r.status()), r.status());
+	check('  and the camera is unhurt',
+		/still on the firmware it started with/.test(r.status()), r.status());
+	check('  no "do not power off"', !/power off/i.test(r.status()), r.status());
+	check('  the page is handed back', r.env.heartbeatResumed === 1,
+		'resumed=' + r.env.heartbeatResumed);
+	r.close();
+	check('  and no "flash carries on from RAM" under it',
+		r.env.notes.length === 0, JSON.stringify(r.env.notes));
+	check('  nor a reboot watch', r.env.pings === 0, 'pings=' + r.env.pings);
 }
 
 {
