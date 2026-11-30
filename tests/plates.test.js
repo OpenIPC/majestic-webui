@@ -211,6 +211,47 @@ group('what the camera did not say is not said for it');
 	check('a fallback read is one with vehicle 0', P.describe(many, true).fallback);
 }
 
+group('a vehicle reported without a confirmed plate');
+{
+	const st = P.store();
+	st.history({ vehicles: { minutes: 60, read: 18, unconfirmed: 2, blownOut: 3, tooSmall: 1, noPlate: 1, unreadable: 0 }, reads: [
+		{ seq: 9, t: 1795900000000, text: 'E315KH197', conf: 7, chars: [90, 90, 90, 90, 90, 90, 90, 40, 90], vehicle: 701,
+			images: false, pictures: 'off', agreed: 1, agreedReads: [{ t: 1795900000000, conf: 7 }],
+			unconfirmed: true, why: 'unsure', looks: 9, plateHeight: 22 },
+		{ seq: 8, t: 1795899990000, text: 'A123BC77', conf: 12, chars: [60, 60, 60, 60, 60, 60, 60, 60], vehicle: 3,
+			images: false, pictures: 'off', unconfirmed: true, why: 'small', looks: 6, plateHeight: 11 },
+		{ seq: 7, t: 1795899980000, text: 'K777KK99', conf: 96, chars: [99, 99, 99, 99, 99, 99, 99, 99], vehicle: 4,
+			images: false, pictures: 'off', agreed: 2, looks: 2, plateHeight: 40 },
+	] });
+	const [unsure, small, sure] = st.reads();
+	const du = P.describe(unsure, true);
+	check('an unconfirmed read is not one to "check", it is unconfirmed', !du.doubtful && /No read of it was sure enough/.test(du.unconfirmed));
+	check('its looks are told', du.looks === 'read in 9 looks');
+	check('its plate size is known and not small', du.plateHeight === 22 && !du.small);
+	const ds = P.describe(small, true);
+	check('one too small says so, with its size and what to do', /too small to read surely \(11 px tall\): zoom in/.test(ds.unconfirmed) && ds.small);
+	const dk = P.describe(sure, true);
+	check('a confirmed read is neither', dk.unconfirmed === null && !dk.small && dk.looks === 'read in 2 looks');
+	check('a live unconfirmed event is unconfirmed too',
+		(() => { const s2 = P.store(); s2.offer({ src: 'plate', active: true, text: 'A1', read: 1, unconfirmed: true, r: [[1, 2, 3, 4, 2, 5, 6]] }, 1); return s2.reads()[0].unconfirmed; })());
+	const h = P.describeHealth(st.vehicles());
+	check('the hour in a line', h.line === 'Last hour: 25 vehicles · 18 read · 2 unconfirmed · 3 plates blown out · 1 too small · 1 with no plate seen');
+	check('with what to do for blown out and too small plates', h.tips.length === 2 && /IR lamp/.test(h.tips[0]) && /Zoom in/.test(h.tips[1]));
+	check('nothing to say without vehicles', P.describeHealth({ read: 0, unconfirmed: 0, blownOut: 0, tooSmall: 0, noPlate: 0, unreadable: 0 }) === null);
+	// a camera that gives some counts and not others: no total claimed
+	const partial = P.store();
+	partial.history({ vehicles: { read: 4, blownOut: 2 }, reads: [] });
+	const hp = P.describeHealth(partial.vehicles());
+	check('an absent count is unknown, not none', partial.vehicles().noPlate === null);
+	check('and no total is claimed from the counts it gave', hp.line === 'Last hour: 4 read \u00b7 2 plates blown out');
+	check('nor from a camera that does not say', P.describeHealth(null) === null && P.store().vehicles() === null);
+	// a camera from before: no unconfirmed, no looks, no size
+	const old = P.store();
+	old.history({ reads: [{ seq: 1, t: 1, text: 'A123BC77', conf: 90, chars: [99, 99, 99, 99, 99, 99, 99, 99] }] });
+	const d0 = P.describe(old.reads()[0], null);
+	check('an older camera\'s read claims none of it', d0.unconfirmed === null && d0.looks === null && d0.plateHeight === null);
+}
+
 group('what plate reading is missing');
 {
 	check('nothing, with detection on and vehicles asked for', P.missing({
