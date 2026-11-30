@@ -33,6 +33,9 @@
 	const FLOOR = 90;
 	// Reads the camera keeps pictures for.
 	const EVIDENCE = 12;
+	// A plate shorter than this (main-stream pixels) is too small to read
+	// surely: the camera's LPR_SMALL_PLATE.
+	const SMALL_PX = 16;
 
 	// --- the store: no DOM, so the tests can reach it ---------------------
 
@@ -84,6 +87,8 @@
 
 		const REASONS = ['kept', 'off', 'aged', 'dropped', 'failed'];
 		let keeping = null;
+		let vehicles = null;
+		const num = (v) => typeof v === 'number' && v >= 0 ? v : null;
 
 		return {
 			// An event as /ws/analytics sends it. True when it added a read.
@@ -106,6 +111,10 @@
 					pictures: null,
 					agreed: null,
 					agreedCount: null,
+					unconfirmed: ev.unconfirmed === true,
+					why: null,
+					looks: null,
+					plateHeight: null,
 					told: false, // the camera's own account of it not in yet
 					at: now,
 				}, false);
@@ -114,6 +123,14 @@
 			history: function (doc) {
 				if (!doc || !Array.isArray(doc.reads)) return false;
 				keeping = typeof doc.keepingPictures === 'boolean' ? doc.keepingPictures : null;
+				// How vehicles ended over the last hour: what the scene's
+				// health strip says. A camera from before says nothing.
+				const v = doc.vehicles;
+				vehicles = v && typeof v === 'object' && typeof v.read === 'number' ? {
+					read: num(v.read) || 0, unconfirmed: num(v.unconfirmed) || 0,
+					blownOut: num(v.blownOut) || 0, tooSmall: num(v.tooSmall) || 0,
+					noPlate: num(v.noPlate) || 0, unreadable: num(v.unreadable) || 0,
+				} : null;
 				let any = false;
 				for (const r of doc.reads) {
 					if (!r || typeof r.text !== 'string' || !r.text) continue;
@@ -137,6 +154,10 @@
 						pictures: REASONS.indexOf(r.pictures) >= 0 ? r.pictures : null,
 						agreed: agreed && agreed.length ? agreed : null,
 						agreedCount: count,
+						unconfirmed: r.unconfirmed === true,
+						why: r.unconfirmed === true && (r.why === 'small' || r.why === 'unsure') ? r.why : null,
+						looks: num(r.looks),
+						plateHeight: num(r.plateHeight),
 						told: true,
 						at: typeof r.t === 'number' && r.t > 0 ? r.t : null,
 					}, true) || any;
@@ -148,6 +169,8 @@
 			// history said, null where it does not say (a build that cannot
 			// make them, or one from before it said).
 			keeping: function () { return keeping; },
+			// The last hour's vehicles by how they ended, or null.
+			vehicles: function () { return vehicles; },
 		};
 	}
 
@@ -194,8 +217,23 @@
 				failed: 'No pictures: the camera could not make them',
 			}[read.pictures] || 'No pictures of this read';
 		}
+		// Reported without a confirmed plate: its best read, and why that
+		// was not surer.
+		let unconfirmed = null;
+		if (read.unconfirmed) {
+			unconfirmed = read.why === 'small'
+				? 'The plate was too small to read surely' + (read.plateHeight ? ' (' + read.plateHeight + ' px tall)' : '') +
+					': zoom in, or move the camera closer'
+				: 'No read of it was sure enough to confirm';
+		}
+		const small = typeof read.plateHeight === 'number' && read.plateHeight > 0 && read.plateHeight < SMALL_PX;
 		return {
-			doubtful: doubtful,
+			doubtful: doubtful && !read.unconfirmed,
+			unconfirmed: unconfirmed,
+			looks: typeof read.looks === 'number' && read.looks > 0
+				? (read.looks === 1 ? 'read in one look' : 'read in ' + read.looks + ' looks') : null,
+			plateHeight: typeof read.plateHeight === 'number' && read.plateHeight > 0 ? read.plateHeight : null,
+			small: small,
 			whole: typeof read.score === 'number' ? read.score : null,
 			agreed: agreedText,
 			weakest: weakText,
@@ -205,10 +243,29 @@
 		};
 	}
 
+	// The last hour's vehicles in a line, and a tip for each kind that went
+	// unread: no DOM, so the tests can ask. Null with none, or nothing said.
+	function describeHealth(v) {
+		if (!v) return null;
+		const total = v.read + v.unconfirmed + v.blownOut + v.tooSmall + v.noPlate + v.unreadable;
+		if (!total) return null;
+		const parts = [total + (total === 1 ? ' vehicle' : ' vehicles'), v.read + ' read'];
+		if (v.unconfirmed) parts.push(v.unconfirmed + ' unconfirmed');
+		if (v.blownOut) parts.push(v.blownOut + ' plate' + (v.blownOut === 1 ? '' : 's') + ' blown out');
+		if (v.tooSmall) parts.push(v.tooSmall + ' too small');
+		if (v.noPlate) parts.push(v.noPlate + ' with no plate seen');
+		if (v.unreadable) parts.push(v.unreadable + ' unreadable');
+		const tips = [];
+		if (v.blownOut) tips.push('Blown out: the plate is overexposed, mostly at night under IR. Lower the IR lamp\'s power or the exposure.');
+		if (v.tooSmall) tips.push('Too small: plates under ' + SMALL_PX + ' px tall cannot be read surely. Zoom in, or move the camera closer to where vehicles pass.');
+		return { line: 'Last hour: ' + parts.join(' \u00b7 '), tips: tips };
+	}
+
 	// The list's filters: each is a test of a read and how its button reads.
 	const FILTERS = [
 		{ id: 'all', label: 'All', test: () => true },
 		{ id: 'doubt', label: 'Check these', test: (r) => describe(r, null).doubtful },
+		{ id: 'unconfirmed', label: 'Unconfirmed', test: (r) => r.unconfirmed === true },
 		{ id: 'fallback', label: 'No vehicle detected', test: (r) => r.vehicle === 0 },
 		{ id: 'nopics', label: 'No pictures', test: (r) => r.images === false },
 	];
@@ -355,7 +412,11 @@
 		const why = node('div');
 		why.appendChild(node('h4', null, 'Why it was reported'));
 		const count = read.agreedCount || (read.agreed ? read.agreed.length : 0);
-		if (read.agreed && count > 1) {
+		if (d.unconfirmed) {
+			why.appendChild(node('p', null, d.unconfirmed + '. This is its best read of ' +
+				(read.looks ? read.looks + ' looks' : 'its looks') +
+				', reported so the vehicle is not missed, and marked so it is checked against the pictures.'));
+		} else if (read.agreed && count > 1) {
 			why.appendChild(node('p', null, count + ' separate reads of it gave the same text, so the plate counts as confirmed' +
 				(d.doubtful ? ' \u2014 even though none was sure of every character.' : '.')));
 			if (count > read.agreed.length) {
@@ -416,6 +477,11 @@
 			src.appendChild(node('span', null, 'This camera does not say.'));
 		}
 		from.appendChild(src);
+		if (d.plateHeight) {
+			from.appendChild(node('p', d.small ? 'mj-plates-lowtext' : 'mj-plates-hint',
+				'The plate was ' + d.plateHeight + ' px tall in the picture' +
+				(d.small ? ': too small to read well. Zoom in, or move the camera closer.' : '.')));
+		}
 		if (d.noPictures) from.appendChild(noPictures(d.noPictures));
 		cols.appendChild(from);
 
@@ -436,6 +502,9 @@
 		filters.setAttribute('aria-label', 'Show');
 		bar.appendChild(filters);
 		const notice = node('div', 'mj-plates-notice');
+		// How the last hour's vehicles ended, and what to change for those
+		// that were not read.
+		const health = node('div', 'mj-plates-health');
 		const empty = node('p', 'mj-plates-empty');
 		// What the list can and cannot say: until the camera has answered
 		// for its earlier reads an empty list means nothing, and if it does
@@ -453,8 +522,9 @@
 			legend.appendChild(s);
 		});
 		legend.appendChild(node('span', 'mj-plates-legend-note',
-			'Whole plate is the chance that every character is right at once, so it is always below the least sure character. A plate is reported once separate reads of it agree.'));
+			'Whole plate is the chance that every character is right at once, so it is always below the least sure character. A plate is reported once reads of it that are sure enough agree; a vehicle that never gets them is reported as Unconfirmed, with its best read.'));
 		box.appendChild(bar);
+		box.appendChild(health);
 		box.appendChild(notice);
 		box.appendChild(empty);
 		box.appendChild(lost);
@@ -497,6 +567,7 @@
 			const d = describe(r, on);
 			const li = node('li');
 			if (d.doubtful) li.classList.add('mj-plates-doubt');
+			if (d.unconfirmed) li.classList.add('mj-plates-unconfirmed');
 			const main = node('div', 'mj-plates-row');
 
 			const when = node('span', 'mj-plates-when');
@@ -516,9 +587,20 @@
 				badge.appendChild(node('span', null, 'Check this read'));
 				l1.appendChild(badge);
 			}
-			if (d.whole !== null) l1.appendChild(node('span', 'mj-plates-whole' + (d.doubtful ? ' mj-plates-lowtext' : ''), 'Whole plate ' + d.whole + '%'));
-			if (d.agreed) l1.appendChild(node('span', 'mj-plates-muted', d.agreed));
+			if (d.unconfirmed) {
+				const badge = node('span', 'mj-plates-badge mj-plates-badge-grey');
+				badge.appendChild(icon(ICON.warn));
+				badge.appendChild(node('span', null, 'Unconfirmed'));
+				l1.appendChild(badge);
+			}
+			if (d.whole !== null) {
+				l1.appendChild(node('span', 'mj-plates-whole' + (d.doubtful || d.unconfirmed ? ' mj-plates-lowtext' : ''),
+					(d.unconfirmed ? 'Best read ' : 'Whole plate ') + d.whole + '%'));
+			}
+			if (d.agreed && !d.unconfirmed) l1.appendChild(node('span', 'mj-plates-muted', d.agreed));
+			if (d.looks) l1.appendChild(node('span', 'mj-plates-muted', d.looks));
 			meta.appendChild(l1);
+			if (d.unconfirmed) meta.appendChild(node('div', 'mj-plates-lowtext', d.unconfirmed));
 			if (d.weakest) meta.appendChild(node('div', 'mj-plates-lowtext', 'Least sure: ' + d.weakest));
 			if (d.source) {
 				const src = node('div', 'mj-plates-src');
@@ -557,10 +639,20 @@
 			return li;
 		}
 
+		function paintHealth() {
+			while (health.firstChild) health.removeChild(health.firstChild);
+			const h = describeHealth(st.vehicles());
+			health.hidden = !h;
+			if (!h) return;
+			health.appendChild(node('div', 'mj-plates-health-line', h.line));
+			for (const tip of h.tips) health.appendChild(node('div', 'mj-plates-health-tip', tip));
+		}
+
 		function paint() {
 			const reads = st.reads();
 			const on = picturesOn();
 			const now = Date.now();
+			paintHealth();
 			paintNotice(reads.length ? on : null);
 			paintFilters(reads);
 			const shown = reads.filter((FILTERS.find(f => f.id === filter) || FILTERS[0]).test);
@@ -657,7 +749,8 @@
 		};
 	}
 
-	const api = { store: store, missing: missing, weakest: weakest, describe: describe, mount: mount,
+	const api = { store: store, missing: missing, weakest: weakest, describe: describe,
+		describeHealth: describeHealth, mount: mount,
 		MAX: MAX, SAME_MS: SAME_MS, FLOOR: FLOOR, EVIDENCE: EVIDENCE };
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticPlates = api;
