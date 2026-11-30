@@ -238,6 +238,12 @@ group('a vehicle reported without a confirmed plate');
 	check('the hour in a line', h.line === 'Last hour: 25 vehicles · 18 read · 2 unconfirmed · 3 plates blown out · 1 too small · 1 with no plate seen');
 	check('with what to do for blown out and too small plates', h.tips.length === 2 && /IR lamp/.test(h.tips[0]) && /Zoom in/.test(h.tips[1]));
 	check('nothing to say without vehicles', P.describeHealth({ read: 0, unconfirmed: 0, blownOut: 0, tooSmall: 0, noPlate: 0, unreadable: 0 }) === null);
+	// a camera that gives some counts and not others: no total claimed
+	const partial = P.store();
+	partial.history({ vehicles: { read: 4, blownOut: 2 }, reads: [] });
+	const hp = P.describeHealth(partial.vehicles());
+	check('an absent count is unknown, not none', partial.vehicles().noPlate === null);
+	check('and no total is claimed from the counts it gave', hp.line === 'Last hour: 4 read \u00b7 2 plates blown out');
 	check('nor from a camera that does not say', P.describeHealth(null) === null && P.store().vehicles() === null);
 	// a camera from before: no unconfirmed, no looks, no size
 	const old = P.store();

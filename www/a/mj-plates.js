@@ -34,7 +34,7 @@
 	// Reads the camera keeps pictures for.
 	const EVIDENCE = 12;
 	// A plate shorter than this (main-stream pixels) is too small to read
-	// surely: the camera's LPR_SMALL_PLATE.
+	// surely; the camera judges plateHeight by the same size.
 	const SMALL_PX = 16;
 
 	// --- the store: no DOM, so the tests can reach it ---------------------
@@ -126,10 +126,11 @@
 				// How vehicles ended over the last hour: what the scene's
 				// health strip says. A camera from before says nothing.
 				const v = doc.vehicles;
+				// A count it does not give is unknown, not none.
 				vehicles = v && typeof v === 'object' && typeof v.read === 'number' ? {
-					read: num(v.read) || 0, unconfirmed: num(v.unconfirmed) || 0,
-					blownOut: num(v.blownOut) || 0, tooSmall: num(v.tooSmall) || 0,
-					noPlate: num(v.noPlate) || 0, unreadable: num(v.unreadable) || 0,
+					read: num(v.read), unconfirmed: num(v.unconfirmed),
+					blownOut: num(v.blownOut), tooSmall: num(v.tooSmall),
+					noPlate: num(v.noPlate), unreadable: num(v.unreadable),
 				} : null;
 				let any = false;
 				for (const r of doc.reads) {
@@ -247,9 +248,13 @@
 	// unread: no DOM, so the tests can ask. Null with none, or nothing said.
 	function describeHealth(v) {
 		if (!v) return null;
-		const total = v.read + v.unconfirmed + v.blownOut + v.tooSmall + v.noPlate + v.unreadable;
-		if (!total) return null;
-		const parts = [total + (total === 1 ? ' vehicle' : ' vehicles'), v.read + ' read'];
+		const counts = [v.read, v.unconfirmed, v.blownOut, v.tooSmall, v.noPlate, v.unreadable];
+		const known = counts.filter(c => typeof c === 'number');
+		const some = known.reduce((a, c) => a + c, 0);
+		if (!some) return null;
+		// The whole hour's total only when the camera gave every count.
+		const parts = known.length === counts.length ? [some + (some === 1 ? ' vehicle' : ' vehicles')] : [];
+		if (typeof v.read === 'number') parts.push(v.read + ' read');
 		if (v.unconfirmed) parts.push(v.unconfirmed + ' unconfirmed');
 		if (v.blownOut) parts.push(v.blownOut + ' plate' + (v.blownOut === 1 ? '' : 's') + ' blown out');
 		if (v.tooSmall) parts.push(v.tooSmall + ' too small');
@@ -415,7 +420,8 @@
 		if (d.unconfirmed) {
 			why.appendChild(node('p', null, d.unconfirmed + '. This is its best read of ' +
 				(read.looks ? read.looks + ' looks' : 'its looks') +
-				', reported so the vehicle is not missed, and marked so it is checked against the pictures.'));
+				', reported so the vehicle is not missed' +
+				(read.images === true ? ', and marked so it is checked against its pictures.' : '.')));
 		} else if (read.agreed && count > 1) {
 			why.appendChild(node('p', null, count + ' separate reads of it gave the same text, so the plate counts as confirmed' +
 				(d.doubtful ? ' \u2014 even though none was sure of every character.' : '.')));
@@ -521,8 +527,8 @@
 			s.appendChild(node('span', null, text));
 			legend.appendChild(s);
 		});
-		legend.appendChild(node('span', 'mj-plates-legend-note',
-			'Whole plate is the chance that every character is right at once, so it is always below the least sure character. A plate is reported once reads of it that are sure enough agree; a vehicle that never gets them is reported as Unconfirmed, with its best read.'));
+		const legendNote = node('span', 'mj-plates-legend-note');
+		legend.appendChild(legendNote);
 		box.appendChild(bar);
 		box.appendChild(health);
 		box.appendChild(notice);
@@ -666,6 +672,12 @@
 						: 'No plates read since this page was opened.';
 			lost.hidden = history !== 'failed' || reads.length === 0;
 			legend.hidden = reads.length === 0;
+			// How a plate comes to be reported, as far as this camera says:
+			// one that reports how its vehicles ended reports its guesses too.
+			legendNote.textContent = 'Whole plate is the chance that every character is right at once, so it is always below the least sure character. ' +
+				(st.vehicles()
+					? 'A plate is reported once reads of it that are sure enough agree; a vehicle that never gets them is reported as Unconfirmed, with its best read.'
+					: 'A plate is reported once separate reads of it agree.');
 			// Redrawn on every read: kept where the person had scrolled to.
 			const top = list.scrollTop;
 			while (list.firstChild) list.removeChild(list.firstChild);
@@ -733,6 +745,10 @@
 			};
 		}
 
+		// The last hour moves on whether or not a plate is read: asked again
+		// once a minute (load() keeps it to one request at a time).
+		const hourly = setInterval(() => { if (!closed) load(); }, 60000);
+
 		load();
 		connect();
 		paint();
@@ -744,6 +760,7 @@
 			destroy: function () {
 				closed = true;
 				if (again) clearTimeout(again);
+				clearInterval(hourly);
 				if (ws) { try { ws.close(); } catch (e) {} }
 			},
 		};
