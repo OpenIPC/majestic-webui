@@ -204,20 +204,20 @@
 	const ircutTrack = IC ? IC.tracker() : null;
 	let nmCfg = null;
 	// The motor driver's capability line, for a filter its chip moves rather
-	// than a pin (IC.motorDriven). undefined until the first answer, so the
-	// banner waits for it as it waits for the config: painting first would
-	// accuse such a camera for as long as the ask took. After that it is
-	// what IC.motorLine() made of the reply, and null (could not ask) is asked
-	// again on the wiring refresh's beat rather than once per heartbeat.
-	let ptzCaps;
-	let ptzCapsAt = 0;
+	// than a pin (IC.motorDriven): what IC.motorLine() made of the reply.
+	// null until it arrives, which holds back only the no-pins finding, so a
+	// slow or hung ask accuses nobody and silences nothing else. A failed ask
+	// is asked again on the wiring refresh's beat, one at a time.
+	let ptzCaps = null;
+	let ptzCapsAt = 0, ptzCapsAsking = false;
 	function askPtzCaps() {
-		if (!IC) return;
+		if (!IC || ptzCapsAsking) return;
+		ptzCapsAsking = true;
 		ptzCapsAt = Date.now();
 		apiFetch('/ptz', { credentials: 'same-origin', cache: 'no-store' })
 			.then(r => Promise.resolve(r.ok ? r.text() : '').then(t => IC.motorLine(r.status, t)))
 			.catch(() => null)
-			.then((c) => { ptzCaps = c; paintIrcut(); });
+			.then((c) => { ptzCapsAsking = false; ptzCaps = c; paintIrcut(); });
 	}
 	askPtzCaps();
 	if (IC) mjConfig().then(c => {
@@ -433,7 +433,7 @@
 		// stands until something else repaints, which on a camera whose heartbeat
 		// is down is never. Every other caller already refused to paint here;
 		// this refuses centrally so a new one cannot forget.
-		if (!IC || !nmCfg || ptzCaps === undefined) return;
+		if (!IC || !nmCfg) return;
 		const f = IC.diagnose(nmCfg, ircutSample, ircutTrackNow, ircutPic, ircutTested(),
 			ptzCaps).filter(x => x.level !== 'info')[0];
 

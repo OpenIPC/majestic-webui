@@ -729,6 +729,10 @@ function runRest() {
 		check('without sending anyone to a test that pulses pads it has not got',
 			pic && !/run the IR-cut test/.test(pic.detail) && /night and back/.test(pic.detail),
 			pic && pic.detail);
+		const manualPic = ic.diagnose({ irCut: 'manual' }, day, null, open, null, LINE)
+			.filter(f => f.id === 'picture-open')[0];
+		check('a filter set not to follow day and night is not sent to switch them',
+			manualPic && !/night and back/.test(manualPic.detail), manualPic && manualPic.detail);
 		check('and not before the line is in: no pins, no claim that they are set',
 			!ids({}, null, day, open).includes('picture-open'));
 		// Driven, so the rest of the table applies: dusk does not move a

@@ -375,9 +375,12 @@
 					// The test pulses the SoC's pads, and a filter on the motor
 					// chip has none to pulse, so it is not offered there.
 					(byMotor
-						? 'The motor driver moves the filter with day and night, ' +
-							'so switching the camera to night and back to day ' +
-							'shows whether it actually moves. '
+						? 'The motor driver moves the filter' + (ircutFollows
+							? ' with day and night, so switching the camera to ' +
+								'night and back to day shows whether it actually ' +
+								'moves. '
+							: ', and "IR-cut filter" is not set to follow day ' +
+								'and night here. ')
 						: 'The pins are configured, so run the IR-cut test to see ' +
 							'whether the filter actually moves. ') +
 					'A scene lit by an IR lamp, or by magenta light, looks the ' +

@@ -9151,14 +9151,19 @@
 				'moves the filter on the camera, which is still driving the coils ' +
 				'it was given before — so save first, or the verdict is about the ' +
 				'wiring you have just replaced.';
-		if (!isNumish(nm.irCutPin1))
+		if (!isNumish(nm.irCutPin1)) {
 			// The test pulses the camera's own pads. A filter the motor chip
 			// moves has none, and is moved only by a switch of day and night.
-			return IRCUT.motorDriven(ircutCaps)
-				? 'The motor driver moves this filter, with day and night, and ' +
-					'this test drives only a filter wired to the camera\'s own pins. ' +
-					'Switch the camera to night and back to see it move.'
-				: 'Nothing is connected to the filter yet, so there is nothing to test.';
+			// Until the camera has said which, neither sentence is said.
+			if (ircutCaps === null)
+				return 'No pin drives the filter. Asking the camera whether its ' +
+					'motor driver does\u2026';
+			if (!IRCUT.motorDriven(ircutCaps))
+				return 'Nothing is connected to the filter yet, so there is nothing to test.';
+			return 'The motor driver moves this filter, and this test drives only ' +
+				'a filter wired to the camera\'s own pins.' + (IRCUT.follows(nm)
+					? ' Switch the camera to night and back to see it move.' : '');
+		}
 		// Parked outranks wired: the daemon refuses to move a parked filter,
 		// so the test's toggle would silently do nothing and every verdict
 		// would read "stuck" on a filter that is fine.
