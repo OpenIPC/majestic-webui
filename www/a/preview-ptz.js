@@ -200,6 +200,9 @@
 				.then(() => { followIn.disabled = false; followRefresh(); });
 		});
 	}
+	// Set while the head says a calibration runs (below): every way this page
+	// turns the head stands aside until it is over.
+	let calibratingNow = false;
 	// Presets, the head's stored positions (ptz-presets.js): hidden unless the
 	// camera says the head has them (" presets=1-N"). The list is the camera's
 	// own rows of names, read fresh -- another operator may store or forget one
@@ -332,6 +335,86 @@
 			if (document.visibilityState === 'visible') presetRefresh();
 		});
 	}
+	// Calibration (ptz-presets.js): a head that counts steps loses its place
+	// with every missed one, and driving into both stops puts it right. The
+	// button shows where the camera says the head can (" calibrate=1"). It
+	// asks first, because the head swings through its whole travel for about
+	// half a minute, and once the head has taken it the box says so and polls
+	// the line until " calibrating=1" is gone. The same word marks a
+	// calibration the head began by itself, so a page opened mid-way shows it
+	// too. While it runs the arrows send nothing: the head refuses a move then,
+	// and the pad would read the refusal as a motor the camera is not driving.
+	const calBox = $('#mj-ptz-calibrate'), calBtn = $('#mj-ptz-calibrate-btn');
+	if (calBox && calBtn && PP) {
+		const CAL_POLL_MS = 2000;
+		// Well past the half minute it takes, for a head that never says it is
+		// done: the box stops waiting and says so, rather than spin for ever.
+		const CAL_MAX_MS = 180000;
+		let calGen = 0, calTimer = null, calSince = 0, calAsked = false;
+		const calPaint = (running) => {
+			calibratingNow = running;
+			calBtn.disabled = running || calAsked;
+			calBtn.textContent = running ? 'Calibrating\u2026' : 'Calibrate';
+			calBox.setAttribute('aria-busy', String(running));
+			if (pad) pad.querySelectorAll('[data-act]:not([data-act="stop"])')
+				.forEach(b => { b.disabled = running; });
+		};
+		const calRefresh = () => {
+			const gen = ++calGen;
+			if (calTimer) { clearTimeout(calTimer); calTimer = null; }
+			// A failed read is no answer: the box stays as it was, and a
+			// calibration already being watched is asked about again.
+			return apiFetch('/ptz', { credentials: 'same-origin', cache: 'no-store' })
+				.then(r => (r.ok ? r.text() : Promise.reject(r.status)))
+				.then((caps) => {
+					if (gen !== calGen) return;
+					const v = PP.calibrateView(caps);
+					const was = calibratingNow;
+					calBox.hidden = !v.show;
+					if (v.show) placeExtras();
+					else showGear();
+					if (v.running && !was) calSince = Date.now();
+					calPaint(v.running);
+					if (was && !v.running) say('The head is calibrated.', true);
+					if (v.running && Date.now() - calSince >= CAL_MAX_MS) {
+						// The arrows come back too: a head still busy refuses
+						// them itself, and one that only forgot to say so
+						// should not leave the pad dead until a reload.
+						calPaint(false);
+						say('The head has not said it finished calibrating. Reload the page to ask again.', true);
+						return;
+					}
+					if (v.running) calTimer = setTimeout(calRefresh, CAL_POLL_MS);
+				}, () => {
+					if (gen === calGen && calibratingNow) calTimer = setTimeout(calRefresh, CAL_POLL_MS);
+				});
+		};
+		calBtn.addEventListener('click', () => {
+			if (calibratingNow || calAsked) return;
+			if (!confirm('Calibrate the pan/tilt head? It drives the head into both of ' +
+				'its stops and back, which takes about 30 seconds, and the picture ' +
+				'swings across the whole travel meanwhile. The head ends at Home.')) return;
+			calAsked = true;
+			calPaint(false);
+			// A held move is stopped, and its stop answered, before the
+			// command goes: the head takes no calibration while it moves.
+			Promise.resolve(stopHold(null)).catch(() => {})
+				.then(() => apiFetch(PP.CALIBRATE, { method: 'POST', credentials: 'same-origin' }))
+				.then(r => (r.ok ? r.text() : Promise.reject(r.status)))
+				.then((t) => {
+					const how = PP.calibrateReply(t);
+					if (how === 'unavailable') say(LENS_SHUT);
+					else if (how !== 'started') say('The head did not take the calibration.', true);
+					else { calSince = Date.now(); calPaint(true); }
+				})
+				.catch(() => say('The camera did not take the calibration.', true))
+				.then(() => { calAsked = false; return calRefresh(); });
+		});
+		calRefresh();
+		document.addEventListener('visibilitychange', () => {
+			if (document.visibilityState === 'visible') calRefresh();
+		});
+	}
 	// Folded on a small stage. The pad is about 140px square and the zoom/focus
 	// cluster as tall again, so on a phone they covered a sixth of the picture or
 	// more for somebody who came to look at it -- and a share's guest, who rarely
@@ -394,7 +477,7 @@
 	const isSmall = () => !!(small && small.matches);
 	// Its bottom-left cell, for a handle that has no centre to take.
 	const gripCorner = !!(slots.length > 6 && slots[6].classList.contains('mj-ptz-void'));
-	const hasExtras = () => [followBox, $('#mj-ptz-presets')].some(b => !!(b && !b.hidden && b.isConnected));
+	const hasExtras = () => [followBox, $('#mj-ptz-presets'), $('#mj-ptz-calibrate')].some(b => !!(b && !b.hidden && b.isConnected));
 	const popOpen = (on) => {
 		more.hidden = !on;
 		gear.setAttribute('aria-expanded', String(on));
@@ -408,7 +491,7 @@
 	// only when the popover would hold something.
 	function placeExtras() {
 		const home = isSmall() ? more : mount;
-		for (const box of [followBox, $('#mj-ptz-presets')]) {
+		for (const box of [followBox, $('#mj-ptz-presets'), $('#mj-ptz-calibrate')]) {
 			if (!box || box.hidden) continue;
 			if (box.parentNode !== home) {
 				if (home === mount) mount.insertBefore(box, fold.parentNode === mount ? fold : null);
@@ -974,6 +1057,7 @@
 	}
 	// `pct`, when given, is this move's speed (the stick's); without it the
 	// motor runs at its own rate.
+	const PT_VERB = /^(?:up|down|left|right|upleft|upright|downleft|downright)$/;
 	function move(verb, ms, isStop, pct) {
 		// The picture's direction to the head's, before the speed is picked:
 		// on its side, the picture's across is the head's tilt.
@@ -982,6 +1066,7 @@
 			verb = PO.verb(verb, turn);
 		}
 		if (!isStop && outstanding >= 3) return;
+		if (!isStop && calibratingNow && PT_VERB.test(verb)) return;
 		const useCgi = !isStop && (ptzControl === 'motorsd' || ptzControl === 'anjoy') &&
 			/^(?:up|down|left|right)$/.test(verb) && pct != null && pct < 100;
 		if (!isStop && /^(?:up|down|left|right|upleft|upright|downleft|downright)$/.test(verb)) {
@@ -1618,7 +1703,7 @@
 		// One counted move per axis, both at once: the head runs a pan count
 		// and a tilt count together. Rejects when either is refused -- or the
 		// lens driver is absent, which answers 200 'unavailable'.
-		const sendSteps = (moves) => Promise.all(moves.map((mv) =>
+		const sendSteps = (moves) => calibratingNow ? Promise.reject(new Error('calibrating')) : Promise.all(moves.map((mv) =>
 			apiFetch('/ptz?move=' + mv.verb + '&steps=' + mv.steps, { method: 'POST', credentials: 'same-origin' })
 				.then((res) => (res.ok ? res.text() : Promise.reject(res.status)))
 				.then((t) => { if (t.trim() === 'unavailable') throw new Error('unavailable'); })
