@@ -202,7 +202,10 @@
 	}
 	// Set while the head says a calibration runs (below): every way this page
 	// turns the head stands aside until it is over.
-	let calibratingNow = false;
+	let calibratingNow = false, calAsked = false;
+	// From the press, not only from the head's answer: a move sent while the
+	// command is on its way would make the head refuse it.
+	const calHolds = () => calibratingNow || calAsked;
 	// Presets, the head's stored positions (ptz-presets.js): hidden unless the
 	// camera says the head has them (" presets=1-N"). The list is the camera's
 	// own rows of names, read fresh -- another operator may store or forget one
@@ -252,8 +255,9 @@
 		// and its stop answered before the preset goes out -- a stop that
 		// arrived second would halt the head on its way to the preset.
 		const presetBtns = presetBox.querySelectorAll('[data-preset]');
-		const presetBusy = (on) => presetBtns.forEach(b => { b.disabled = on; });
+		const presetBusy = (on) => presetBtns.forEach(b => { b.disabled = on || calHolds(); });
 		const presetSend = (op, n, name, want) => {
+			if (calHolds()) return Promise.resolve(false);
 			presetBusy(true);
 			return Promise.resolve(stopHold(null)).catch(() => {})
 				.then(() => apiFetch(PP.query(op, n, name), { method: 'POST', credentials: 'same-origin' }))
@@ -350,14 +354,28 @@
 		// Well past the half minute it takes, for a head that never says it is
 		// done: the box stops waiting and says so, rather than spin for ever.
 		const CAL_MAX_MS = 180000;
-		let calGen = 0, calTimer = null, calSince = 0, calAsked = false;
+		let calGen = 0, calTimer = null, calSince = 0;
 		const calPaint = (running) => {
 			calibratingNow = running;
 			calBtn.disabled = running || calAsked;
 			calBtn.textContent = running ? 'Calibrating\u2026' : 'Calibrate';
 			calBox.setAttribute('aria-busy', String(running));
+			const busy = running || calAsked;
 			if (pad) pad.querySelectorAll('[data-act]:not([data-act="stop"])')
-				.forEach(b => { b.disabled = running; });
+				.forEach(b => { b.disabled = busy; });
+			// Presets too: a go-to, a store or a delete is a command to the
+			// head that is busy finding its stops.
+			if (presetBox) presetBox.querySelectorAll('[data-preset]')
+				.forEach(b => { b.disabled = busy; });
+		};
+		// The arrows come back too: a head still busy refuses them itself,
+		// and one that only forgot to say so should not leave the pad dead
+		// until a reload.
+		const calExpired = () => {
+			if (Date.now() - calSince < CAL_MAX_MS) return false;
+			calPaint(false);
+			say('The head has not said it finished calibrating. Reload the page to ask again.', true);
+			return true;
 		};
 		const calRefresh = () => {
 			const gen = ++calGen;
@@ -376,17 +394,14 @@
 					if (v.running && !was) calSince = Date.now();
 					calPaint(v.running);
 					if (was && !v.running) say('The head is calibrated.', true);
-					if (v.running && Date.now() - calSince >= CAL_MAX_MS) {
-						// The arrows come back too: a head still busy refuses
-						// them itself, and one that only forgot to say so
-						// should not leave the pad dead until a reload.
-						calPaint(false);
-						say('The head has not said it finished calibrating. Reload the page to ask again.', true);
-						return;
-					}
+					if (v.running && calExpired()) return;
 					if (v.running) calTimer = setTimeout(calRefresh, CAL_POLL_MS);
 				}, () => {
-					if (gen === calGen && calibratingNow) calTimer = setTimeout(calRefresh, CAL_POLL_MS);
+					if (gen !== calGen) return;
+					// Not knowing is not done: keep asking, but no longer
+					// than an answer would have been waited for.
+					if (calibratingNow && !calExpired()) calTimer = setTimeout(calRefresh, CAL_POLL_MS);
+					else calPaint(calibratingNow);
 				});
 		};
 		calBtn.addEventListener('click', () => {
@@ -408,7 +423,11 @@
 					else { calSince = Date.now(); calPaint(true); }
 				})
 				.catch(() => say('The camera did not take the calibration.', true))
-				.then(() => { calAsked = false; return calRefresh(); });
+				.then(() => {
+					calAsked = false;
+					calPaint(calibratingNow);
+					return calRefresh();
+				});
 		});
 		calRefresh();
 		document.addEventListener('visibilitychange', () => {
@@ -1066,7 +1085,7 @@
 			verb = PO.verb(verb, turn);
 		}
 		if (!isStop && outstanding >= 3) return;
-		if (!isStop && calibratingNow && PT_VERB.test(verb)) return;
+		if (!isStop && calHolds() && PT_VERB.test(verb)) return;
 		const useCgi = !isStop && (ptzControl === 'motorsd' || ptzControl === 'anjoy') &&
 			/^(?:up|down|left|right)$/.test(verb) && pct != null && pct < 100;
 		if (!isStop && /^(?:up|down|left|right|upleft|upright|downleft|downright)$/.test(verb)) {
@@ -1703,7 +1722,7 @@
 		// One counted move per axis, both at once: the head runs a pan count
 		// and a tilt count together. Rejects when either is refused -- or the
 		// lens driver is absent, which answers 200 'unavailable'.
-		const sendSteps = (moves) => calibratingNow ? Promise.reject(new Error('calibrating')) : Promise.all(moves.map((mv) =>
+		const sendSteps = (moves) => calHolds() ? Promise.reject(new Error('calibrating')) : Promise.all(moves.map((mv) =>
 			apiFetch('/ptz?move=' + mv.verb + '&steps=' + mv.steps, { method: 'POST', credentials: 'same-origin' })
 				.then((res) => (res.ok ? res.text() : Promise.reject(res.status)))
 				.then((t) => { if (t.trim() === 'unavailable') throw new Error('unavailable'); })
