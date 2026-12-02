@@ -120,6 +120,18 @@ ptz_motorsd_set_pos() {
 	fi
 }
 
+ptz_sanitize_int() {
+	case "$1" in
+		-[0-9]*|[0-9]*)
+			case "${1#-}" in
+				*[!0-9]*) printf '%s' "${2:-0}" ;;
+				*) printf '%s' "$1" ;;
+			esac
+			;;
+		*) printf '%s' "${2:-0}" ;;
+	esac
+}
+
 ptz_read_limits() {
 	PAN_LIMIT_ENABLED=0
 	PAN_MIN_MS=0
@@ -135,7 +147,7 @@ ptz_read_limits() {
 	HARD_TILT_MAX_MS=0
 	if [ -f "$PTZ_LIMITS_ETC" ]; then
 		while IFS='=' read -r k v; do
-			v=$(printf '%s' "$v" | tr -cd '0-9-')
+			v=$(ptz_sanitize_int "$(printf '%s' "$v" | tr -cd '0-9-')" "")
 			case "$k" in
 				PAN_LIMIT_ENABLED) [ "$v" = "1" ] && PAN_LIMIT_ENABLED=1 ;;
 				PAN_MIN_MS) [ -n "$v" ] && PAN_MIN_MS="$v" ;;
@@ -171,14 +183,14 @@ ptz_write_limits() {
 	[ "$_te" = "1" ] || _te=0
 	[ "$_hpe" = "1" ] || _hpe=0
 	[ "$_hte" = "1" ] || _hte=0
-	case "$_pmin" in ''|*[!0-9-]*) _pmin=0 ;; esac
-	case "$_pmax" in ''|*[!0-9-]*) _pmax=0 ;; esac
-	case "$_tmin" in ''|*[!0-9-]*) _tmin=0 ;; esac
-	case "$_tmax" in ''|*[!0-9-]*) _tmax=0 ;; esac
-	case "$_hpmin" in ''|*[!0-9-]*) _hpmin=0 ;; esac
-	case "$_hpmax" in ''|*[!0-9-]*) _hpmax=0 ;; esac
-	case "$_htmin" in ''|*[!0-9-]*) _htmin=0 ;; esac
-	case "$_htmax" in ''|*[!0-9-]*) _htmax=0 ;; esac
+	_pmin=$(ptz_sanitize_int "$_pmin" 0)
+	_pmax=$(ptz_sanitize_int "$_pmax" 0)
+	_tmin=$(ptz_sanitize_int "$_tmin" 0)
+	_tmax=$(ptz_sanitize_int "$_tmax" 0)
+	_hpmin=$(ptz_sanitize_int "$_hpmin" 0)
+	_hpmax=$(ptz_sanitize_int "$_hpmax" 0)
+	_htmin=$(ptz_sanitize_int "$_htmin" 0)
+	_htmax=$(ptz_sanitize_int "$_htmax" 0)
 	if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
 		_pb="false"; [ "$_pe" = "1" ] && _pb="true"
 		_tb="false"; [ "$_te" = "1" ] && _tb="true"

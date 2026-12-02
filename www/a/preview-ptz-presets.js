@@ -1026,19 +1026,21 @@
 		if (typeof d.tilt_ms === 'number') currentTilt = d.tilt_ms;
 		if (typeof d.focus_ms === 'number') currentFocus = d.focus_ms;
 		if (d.limits && typeof d.limits === 'object') {
+			const numLim = (v, fb) => (typeof v === 'number' && Number.isFinite(v)) ? v : fb;
+			const prev = currentLimits || {};
 			currentLimits = {
 				pan_enabled: !!d.limits.pan_enabled,
-				pan_min_ms: Number(d.limits.pan_min_ms) || 0,
-				pan_max_ms: Number(d.limits.pan_max_ms) || 0,
+				pan_min_ms: numLim(d.limits.pan_min_ms, prev.pan_min_ms),
+				pan_max_ms: numLim(d.limits.pan_max_ms, prev.pan_max_ms),
 				tilt_enabled: !!d.limits.tilt_enabled,
-				tilt_min_ms: Number(d.limits.tilt_min_ms) || 0,
-				tilt_max_ms: Number(d.limits.tilt_max_ms) || 0,
+				tilt_min_ms: numLim(d.limits.tilt_min_ms, prev.tilt_min_ms),
+				tilt_max_ms: numLim(d.limits.tilt_max_ms, prev.tilt_max_ms),
 				hard_pan_enabled: !!d.limits.hard_pan_enabled,
-				hard_pan_min_ms: Number(d.limits.hard_pan_min_ms) || 0,
-				hard_pan_max_ms: Number(d.limits.hard_pan_max_ms) || 0,
+				hard_pan_min_ms: numLim(d.limits.hard_pan_min_ms, prev.hard_pan_min_ms),
+				hard_pan_max_ms: numLim(d.limits.hard_pan_max_ms, prev.hard_pan_max_ms),
 				hard_tilt_enabled: !!d.limits.hard_tilt_enabled,
-				hard_tilt_min_ms: Number(d.limits.hard_tilt_min_ms) || 0,
-				hard_tilt_max_ms: Number(d.limits.hard_tilt_max_ms) || 0
+				hard_tilt_min_ms: numLim(d.limits.hard_tilt_min_ms, prev.hard_tilt_min_ms),
+				hard_tilt_max_ms: numLim(d.limits.hard_tilt_max_ms, prev.hard_tilt_max_ms)
 			};
 		}
 		if (typeof d.has_map_bg === 'boolean') {
@@ -1491,6 +1493,7 @@
 				setTimeout(runPosWatch, (d && d.moving) ? 120 : (!limHud.hidden ? 350 : 1000));
 			})
 			.catch(() => {
+				stopLiveAnim();
 				if (posWatchRunning && (!popMap.hidden || !modal.hidden || !limHud.hidden)) {
 					setTimeout(runPosWatch, 2000);
 				}
@@ -1946,13 +1949,24 @@
 	});
 	modal.querySelector('[data-pr="lim_apply"]').addEventListener('click', () => {
 		const pEn = modal.querySelector('[data-pr="lim_pan_en"]').checked ? 1 : 0;
-		const pMin = parseInt(modal.querySelector('[data-pr="lim_pan_min"]').value, 10) || 0;
-		const pMax = parseInt(modal.querySelector('[data-pr="lim_pan_max"]').value, 10) || 0;
 		const tEn = modal.querySelector('[data-pr="lim_tilt_en"]').checked ? 1 : 0;
-		const tMin = parseInt(modal.querySelector('[data-pr="lim_tilt_min"]').value, 10) || 0;
-		const tMax = parseInt(modal.querySelector('[data-pr="lim_tilt_max"]').value, 10) || 0;
-		const qs = 'act=set_limits&pan_enabled=' + pEn + '&pan_min_ms=' + pMin + '&pan_max_ms=' + pMax +
-			'&tilt_enabled=' + tEn + '&tilt_min_ms=' + tMin + '&tilt_max_ms=' + tMax;
+		const readLim = (sel) => {
+			const s = String(modal.querySelector(sel).value || '').trim();
+			return /^-?\d+$/.test(s) ? parseInt(s, 10) : null;
+		};
+		const pMin = readLim('[data-pr="lim_pan_min"]');
+		const pMax = readLim('[data-pr="lim_pan_max"]');
+		const tMin = readLim('[data-pr="lim_tilt_min"]');
+		const tMax = readLim('[data-pr="lim_tilt_max"]');
+		if ((pEn && (pMin === null || pMax === null)) || (tEn && (tMin === null || tMax === null))) {
+			showMessage('Enter valid integer bounds before enabling limits.');
+			return;
+		}
+		let qs = 'act=set_limits&pan_enabled=' + pEn + '&tilt_enabled=' + tEn;
+		if (pMin !== null) qs += '&pan_min_ms=' + pMin;
+		if (pMax !== null) qs += '&pan_max_ms=' + pMax;
+		if (tMin !== null) qs += '&tilt_min_ms=' + tMin;
+		if (tMax !== null) qs += '&tilt_max_ms=' + tMax;
 		apiFetch('/cgi-bin/j/ptz_presets.cgi?' + qs, { method: 'POST', credentials: 'same-origin' })
 			.then(r => r.ok ? r.json() : null)
 			.then(d => applyData(d, false))

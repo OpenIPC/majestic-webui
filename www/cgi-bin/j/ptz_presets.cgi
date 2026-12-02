@@ -279,9 +279,9 @@ for param in $(echo "$RAW_QS" | tr '&' ' '); do
 		dir=*) DIR=$(echo "${param#*=}" | tr -cd 'a-z') ;;
 		run_af=*) RUN_AF=$(echo "${param#*=}" | tr -cd '0-1') ;;
 		zoom_restore=*) ZOOM_RESTORE=$(echo "${param#*=}" | tr -cd '0-1') ;;
-		pan_ms=*) IN_PAN=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		tilt_ms=*) IN_TILT=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		focus_ms=*) IN_FOCUS=$(echo "${param#*=}" | tr -cd '0-9-') ;;
+		pan_ms=*) IN_PAN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		tilt_ms=*) IN_TILT=$(ptz_sanitize_int "${param#*=}" "") ;;
+		focus_ms=*) IN_FOCUS=$(ptz_sanitize_int "${param#*=}" "") ;;
 		mag=*) IN_MAG=$(echo "${param#*=}" | tr -cd '0-9.') ;;
 		persist=1) PERSIST="1" ;;
 		limit_mode=*) LIMIT_MODE=$(echo "${param#*=}" | tr -cd 'a-z_') ;;
@@ -289,17 +289,17 @@ for param in $(echo "$RAW_QS" | tr '&' ' '); do
 		ref=*) REF_KEY=$(echo "${param#*=}" | tr -cd 'a-z') ;;
 		speed=*) IN_SPEED=$(echo "${param#*=}" | tr -cd '0-9') ;;
 		pan_enabled=*) IN_PAN_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
-		pan_min_ms=*) IN_PAN_MIN=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		pan_max_ms=*) IN_PAN_MAX=$(echo "${param#*=}" | tr -cd '0-9-') ;;
+		pan_min_ms=*) IN_PAN_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		pan_max_ms=*) IN_PAN_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
 		tilt_enabled=*) IN_TILT_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
-		tilt_min_ms=*) IN_TILT_MIN=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		tilt_max_ms=*) IN_TILT_MAX=$(echo "${param#*=}" | tr -cd '0-9-') ;;
+		tilt_min_ms=*) IN_TILT_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		tilt_max_ms=*) IN_TILT_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
 		hard_pan_enabled=*) IN_HPAN_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
-		hard_pan_min_ms=*) IN_HPAN_MIN=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		hard_pan_max_ms=*) IN_HPAN_MAX=$(echo "${param#*=}" | tr -cd '0-9-') ;;
+		hard_pan_min_ms=*) IN_HPAN_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		hard_pan_max_ms=*) IN_HPAN_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
 		hard_tilt_enabled=*) IN_HTILT_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
-		hard_tilt_min_ms=*) IN_HTILT_MIN=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		hard_tilt_max_ms=*) IN_HTILT_MAX=$(echo "${param#*=}" | tr -cd '0-9-') ;;
+		hard_tilt_min_ms=*) IN_HTILT_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		hard_tilt_max_ms=*) IN_HTILT_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
 	esac
 done
 
@@ -479,8 +479,11 @@ EOF
 		ptz_write_pos 0 0 0 1
 		ptz_read_limits
 		if [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ] || [ "$HARD_PAN_ENABLED" = "1" ] || [ "$HARD_TILT_ENABLED" = "1" ] || [ "$HARD_PAN_MIN_MS" -ne 0 ] || [ "$HARD_PAN_MAX_MS" -ne 0 ] || [ "$HARD_TILT_MIN_MS" -ne 0 ] || [ "$HARD_TILT_MAX_MS" -ne 0 ]; then
-			ptz_write_limits "$PAN_LIMIT_ENABLED" $((PAN_MIN_MS - PAN_MS)) $((PAN_MAX_MS - PAN_MS)) "$TILT_LIMIT_ENABLED" $((TILT_MIN_MS - TILT_MS)) $((TILT_MAX_MS - TILT_MS)) \
-				"$HARD_PAN_ENABLED" $((HARD_PAN_MIN_MS - PAN_MS)) $((HARD_PAN_MAX_MS - PAN_MS)) "$HARD_TILT_ENABLED" $((HARD_TILT_MIN_MS - TILT_MS)) $((HARD_TILT_MAX_MS - TILT_MS))
+			if ! ptz_write_limits "$PAN_LIMIT_ENABLED" $((PAN_MIN_MS - PAN_MS)) $((PAN_MAX_MS - PAN_MS)) "$TILT_LIMIT_ENABLED" $((TILT_MIN_MS - TILT_MS)) $((TILT_MAX_MS - TILT_MS)) \
+				"$HARD_PAN_ENABLED" $((HARD_PAN_MIN_MS - PAN_MS)) $((HARD_PAN_MAX_MS - PAN_MS)) "$HARD_TILT_ENABLED" $((HARD_TILT_MIN_MS - TILT_MS)) $((HARD_TILT_MAX_MS - TILT_MS)); then
+				echo '{"ok":false,"error":"Failed to shift limits to new Origin"}'
+				exit 0
+			fi
 		fi
 		emit_list "Current camera direction set as new Origin (0, 0, 0); saved presets shifted to match"
 		;;
@@ -660,7 +663,7 @@ EOF
 				;;
 		esac
 		fi
-		if [ "$LIMIT_MODE" != "clear_all" ] && [ "$LIMIT_MODE" != "clear_pan" ] && [ "$HARD_PAN_MAX_MS" -gt "$HARD_PAN_MIN_MS" ]; then
+		if [ "$LIMIT_MODE" != "clear_all" ] && [ "$LIMIT_MODE" != "clear_pan" ] && [ "$HARD_PAN_ENABLED" = "1" ] && [ "$HARD_PAN_MAX_MS" -gt "$HARD_PAN_MIN_MS" ]; then
 			if [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ]; then
 				_adj_p=0
 				if [ "$PAN_MIN_MS" -lt "$HARD_PAN_MIN_MS" ]; then PAN_MIN_MS="$HARD_PAN_MIN_MS"; _adj_p=1; fi
@@ -676,7 +679,7 @@ EOF
 				[ "$_adj_p" = "1" ] && _msg="${_msg} (Soft Pan clamped inside Hard)"
 			fi
 		fi
-		if [ "$LIMIT_MODE" != "clear_all" ] && [ "$LIMIT_MODE" != "clear_tilt" ] && [ "$HARD_TILT_MAX_MS" -gt "$HARD_TILT_MIN_MS" ]; then
+		if [ "$LIMIT_MODE" != "clear_all" ] && [ "$LIMIT_MODE" != "clear_tilt" ] && [ "$HARD_TILT_ENABLED" = "1" ] && [ "$HARD_TILT_MAX_MS" -gt "$HARD_TILT_MIN_MS" ]; then
 			if [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ]; then
 				_adj_t=0
 				if [ "$TILT_MIN_MS" -lt "$HARD_TILT_MIN_MS" ]; then TILT_MIN_MS="$HARD_TILT_MIN_MS"; _adj_t=1; fi
