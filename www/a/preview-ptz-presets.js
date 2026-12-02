@@ -124,20 +124,20 @@
 		'    </div>' +
 		'    <div style="display:flex;align-items:center;gap:4px">' +
 		'      <span style="font-size:.7rem;color:#adb5bd;min-width:42px">Action:</span>' +
-		'      <button type="button" class="mj-pr-btn" data-lh-action="go" style="flex:1" title="Move camera to saved stop">Go</button>' +
-		'      <button type="button" class="mj-pr-btn active" data-lh-action="set" style="flex:1" title="Save stop at current camera position">Set</button>' +
+		'      <button type="button" class="mj-pr-btn active" data-lh-action="go" style="flex:1" title="Move camera to saved stop">Go</button>' +
+		'      <button type="button" class="mj-pr-btn" data-lh-action="set" style="flex:1" title="Save stop at current camera position">Set</button>' +
 		'      <button type="button" class="mj-pr-btn" data-lh-action="sync" style="flex:1" title="Reset current camera position to saved stop (fixes drift)">Sync</button>' +
 		'    </div>' +
 		'  </div>' +
 		'  <div class="mj-lim-grid2">' +
-		'    <button type="button" class="mj-pr-btn primary" data-lh-act="mark_bl">&#8601; Set Soft BL</button>' +
-		'    <button type="button" class="mj-pr-btn primary" data-lh-act="mark_tr">&#8599; Set Soft TR</button>' +
+		'    <button type="button" class="mj-pr-btn primary" data-lh-act="mark_bl">&#8601; Go Soft BL</button>' +
+		'    <button type="button" class="mj-pr-btn primary" data-lh-act="mark_tr">&#8599; Go Soft TR</button>' +
 		'  </div>' +
 		'  <div class="mj-lim-grid4">' +
-		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_pan_min">Set &#8592;</button>' +
-		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_tilt_max">Set &#8593;</button>' +
-		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_tilt_min">Set &#8595;</button>' +
-		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_pan_max">Set &#8594;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_pan_min">Go &#8592;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_tilt_max">Go &#8593;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_tilt_min">Go &#8595;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_pan_max">Go &#8594;</button>' +
 		'  </div>' +
 		'  <div data-lh="bounds" style="font-size:.72rem;color:#adb5bd;line-height:1.35">Soft: Off · Hard: Off</div>' +
 		'  <div data-lh="msg" style="font-size:.71rem;color:#9ec5fe;min-height:1em">Ready.</div>' +
@@ -1166,16 +1166,6 @@
 			.finally(() => { busy = false; });
 	}
 
-	function getUiMotorSpeed() {
-		try {
-			const pct = parseInt(localStorage.getItem('openipc.ptz.speedPct') || '100', 10);
-			const clamped = Number.isFinite(pct) ? Math.max(20, Math.min(100, pct)) : 100;
-			return Math.max(20, Math.min(63, Math.round((clamped * 63) / 100)));
-		} catch (e) {
-			return 45;
-		}
-	}
-
 	let gotoGen = 0;
 	function callPreset(p, onDone, keepOpen) {
 		const gen = ++gotoGen;
@@ -1187,7 +1177,7 @@
 		if (p.run_af) {
 			document.dispatchEvent(new CustomEvent('mj-ptz-move', { detail: { durationMs: 14000 } }));
 		}
-		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto&id=' + encodeURIComponent(p.id) + '&speed=' + getUiMotorSpeed(), {
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto&id=' + encodeURIComponent(p.id), {
 			method: 'POST',
 			credentials: 'same-origin'
 		})
@@ -1462,25 +1452,34 @@
 			.then(d => {
 				if (!posWatchRunning || (popMap.hidden && modal.hidden && limHud.hidden)) return;
 				if (d && d.ok) {
-					const ignoreStale = localMoveActive || (!d.moving && Date.now() < suppressPosSyncUntil);
+					const isDaemonLive = !!(d.moving && d.dp === 0 && d.dt === 0);
+					const ignoreStale = (!isDaemonLive && localMoveActive) || (!d.moving && Date.now() < suppressPosSyncUntil);
 					const changed = !ignoreStale && (d.pan_ms !== currentPan || d.tilt_ms !== currentTilt ||
 						d.focus_ms !== currentFocus ||
 						(typeof d.current_mag === 'number' && d.current_mag !== currentMag));
 					if (!ignoreStale) {
-						const sameLiveDir = d.moving && liveMove &&
-							liveMove.dp === (d.dp || 0) && liveMove.dt === (d.dt || 0);
-						if (!sameLiveDir || Math.abs((d.pan_ms || 0) - currentPan) > 400) {
-							if (typeof d.pan_ms === 'number') currentPan = d.pan_ms;
-						}
-						if (!sameLiveDir || Math.abs((d.tilt_ms || 0) - currentTilt) > 400) {
-							if (typeof d.tilt_ms === 'number') currentTilt = d.tilt_ms;
-						}
-						if (typeof d.focus_ms === 'number') currentFocus = d.focus_ms;
-						if (typeof d.current_mag === 'number') currentMag = d.current_mag;
-						if (d.moving) {
-							startLiveAnim(d.dp || 0, d.dt || 0, 0, 1, 0);
-						} else if (liveMove && !liveMove.endMs) {
+						if (isDaemonLive) {
 							stopLiveAnim();
+							if (typeof d.pan_ms === 'number') currentPan = d.pan_ms;
+							if (typeof d.tilt_ms === 'number') currentTilt = d.tilt_ms;
+							if (typeof d.focus_ms === 'number') currentFocus = d.focus_ms;
+							if (typeof d.current_mag === 'number') currentMag = d.current_mag;
+						} else {
+							const sameLiveDir = d.moving && liveMove &&
+								liveMove.dp === (d.dp || 0) && liveMove.dt === (d.dt || 0);
+							if (!sameLiveDir || Math.abs((d.pan_ms || 0) - currentPan) > 400) {
+								if (typeof d.pan_ms === 'number') currentPan = d.pan_ms;
+							}
+							if (!sameLiveDir || Math.abs((d.tilt_ms || 0) - currentTilt) > 400) {
+								if (typeof d.tilt_ms === 'number') currentTilt = d.tilt_ms;
+							}
+							if (typeof d.focus_ms === 'number') currentFocus = d.focus_ms;
+							if (typeof d.current_mag === 'number') currentMag = d.current_mag;
+							if (d.moving) {
+								startLiveAnim(d.dp || 0, d.dt || 0, 0, 1, 0);
+							} else if (liveMove && !liveMove.endMs) {
+								stopLiveAnim();
+							}
 						}
 					} else if (typeof d.current_mag === 'number') {
 						currentMag = d.current_mag;
@@ -1592,7 +1591,7 @@
 	limHud.querySelector('[data-lh="close"]').addEventListener('click', () => setLimHudOpen(false));
 	limHud.querySelector('[data-lh="done"]').addEventListener('click', () => setLimHudOpen(false));
 	let limTarget = 'soft';
-	let limAction = 'set';
+	let limAction = 'go';
 	function updateLimPadLabels() {
 		const verb = limAction === 'sync' ? 'Sync' : (limAction === 'go' ? 'Go' : 'Set');
 		const tgt = limTarget === 'hard' ? 'Hard' : 'Soft';
@@ -1609,6 +1608,7 @@
 		if (dBtn) dBtn.innerHTML = verb + ' &#8595;';
 		if (rBtn) rBtn.innerHTML = verb + ' &#8594;';
 	}
+	updateLimPadLabels();
 	limHud.querySelectorAll('[data-lh-target]').forEach(btn => {
 		btn.addEventListener('click', () => {
 			limTarget = btn.dataset.lhTarget === 'hard' ? 'hard' : 'soft';
@@ -1651,9 +1651,12 @@
 			if (limAction === 'go') {
 				if (busy) return;
 				busy = true;
+				++gotoGen;
+				stopLiveAnim();
+				apiFetch('/ptz?move=stop', { method: 'POST', credentials: 'same-origin' }).catch(() => {});
 				const lhMsg = limHud.querySelector('[data-lh="msg"]');
 				if (lhMsg) lhMsg.textContent = 'Moving to ' + scope + ' stop...';
-				apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto_limit&limit_scope=' + scope + '&limit_mode=' + encodeURIComponent(mode) + '&speed=' + getUiMotorSpeed(), {
+				apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto_limit&limit_scope=' + scope + '&limit_mode=' + encodeURIComponent(mode), {
 					method: 'POST',
 					credentials: 'same-origin'
 				})
@@ -1695,7 +1698,17 @@
 			.catch(() => {});
 	});
 	limHud.querySelector('[data-lh="open_presets"]').addEventListener('click', () => {
-		modal.hidden = false;
+		if (!popMap.dataset.moved) {
+			const bar = document.getElementById('mj-bar');
+			if (bar) {
+				const r = bar.getBoundingClientRect();
+				if (r.height > 0 && r.top > 200) {
+					popMap.style.bottom = Math.max(72, Math.round(window.innerHeight - r.top + 12)) + 'px';
+				}
+			}
+		}
+		popMap.hidden = false;
+		modal.hidden = true;
 		renderList();
 		loadPresets(false).then(syncPosWatch);
 	});

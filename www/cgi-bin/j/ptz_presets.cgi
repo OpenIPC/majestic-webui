@@ -155,12 +155,15 @@ ptz_read_live_pos() {
 		BASE_PAN="$PAN_MS"
 		BASE_TILT="$TILT_MS"
 		BASE_FOCUS="$FOCUS_MS"
-		DP=0; DT=0; DF=0; START_MS=0; END_MS=0; MOVING=0
+		DP=0; DT=0; DF=0; START_MS=0; END_MS=0; SCALE_NUM=1; SCALE_DEN=1; MOVING=0
 		. /tmp/ptz_live.conf 2>/dev/null
 		NOW_MS=$(ptz_now_ms)
 		case "$NOW_MS" in ''|*[!0-9]*) NOW_MS=0 ;; esac
 		case "$START_MS" in ''|*[!0-9]*) START_MS=0 ;; esac
 		case "$END_MS" in ''|*[!0-9]*) END_MS=0 ;; esac
+		case "$SCALE_NUM" in ''|*[!0-9]*) SCALE_NUM=1 ;; esac
+		case "$SCALE_DEN" in ''|*[!0-9]*) SCALE_DEN=1 ;; esac
+		[ "$SCALE_DEN" -le 0 ] 2>/dev/null && SCALE_DEN=1
 		case "$DP" in ''|*[!0-9-]*) DP=0 ;; esac
 		case "$DT" in ''|*[!0-9-]*) DT=0 ;; esac
 		case "$DF" in ''|*[!0-9-]*) DF=0 ;; esac
@@ -168,8 +171,9 @@ ptz_read_live_pos() {
 		[ "$END_MS" -gt 0 ] && [ "$NOW_MS" -gt "$END_MS" ] && CLAMPED="$END_MS"
 		ELAPSED=0
 		[ "$CLAMPED" -gt "$START_MS" ] && ELAPSED=$((CLAMPED - START_MS))
-		PAN_MS=$((BASE_PAN + DP * ELAPSED))
-		TILT_MS=$((BASE_TILT + DT * ELAPSED))
+		SCALED_PT=$(( (ELAPSED * SCALE_NUM + SCALE_DEN / 2) / SCALE_DEN ))
+		PAN_MS=$((BASE_PAN + DP * SCALED_PT))
+		TILT_MS=$((BASE_TILT + DT * SCALED_PT))
 		FOCUS_MS=$((BASE_FOCUS + DF * ELAPSED))
 		if [ "$MOVING" = "1" ] && [ "$NOW_MS" -lt "$END_MS" ]; then
 			LIVE_MOVING=1
@@ -839,17 +843,20 @@ EOF
 		_dp=$((_tp - PAN_MS))
 		_dt=$((_tt - TILT_MS))
 		rm -f /tmp/ptz_job.cancel 2>/dev/null || true
+		wget -qO- -T 1 --post-data="" "http://127.0.0.1/ptz?move=stop" >/dev/null 2>&1 || true
+		/usr/bin/motorsctl --socket /run/motorsd.sock \
+			'{"version":1,"id":"preempt-af","op":"acquire","axis":"focus","role":"manual","lease_ms":50}' >/dev/null 2>&1 || true
 		/usr/bin/motors-cli --socket /run/motorsd.sock stop >/dev/null 2>&1 || true
 		usleep 80000 2>/dev/null || true
 		if [ "$_dp" -gt 0 ]; then
-			ptz_drive_axis_ms right "$_dp" automation "$IN_SPEED" || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+			ptz_drive_axis_ms right "$_dp" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
 		elif [ "$_dp" -lt 0 ]; then
-			ptz_drive_axis_ms left "$((0 - _dp))" automation "$IN_SPEED" || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+			ptz_drive_axis_ms left "$((0 - _dp))" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
 		fi
 		if [ "$_dt" -gt 0 ]; then
-			ptz_drive_axis_ms up "$_dt" automation "$IN_SPEED" || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+			ptz_drive_axis_ms up "$_dt" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
 		elif [ "$_dt" -lt 0 ]; then
-			ptz_drive_axis_ms down "$((0 - _dt))" automation "$IN_SPEED" || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+			ptz_drive_axis_ms down "$((0 - _dt))" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
 		fi
 		ptz_read_pos
 		ptz_persist_pos || true

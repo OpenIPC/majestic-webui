@@ -323,8 +323,12 @@ ptz_drive_axis_ms() {
 			near)  _ldf=-1 ;;
 		esac
 		if [ "$_ldp" -ne 0 ] || [ "$_ldt" -ne 0 ] || [ "$_ldf" -ne 0 ]; then
-			printf "BASE_PAN=%s\nBASE_TILT=%s\nBASE_FOCUS=%s\nDP=%s\nDT=%s\nDF=%s\nSTART_MS=%s\nEND_MS=%s\nMOVING=1\n" \
-				"$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$_ldp" "$_ldt" "$_ldf" "$t0" "$((t0 + _dur_ms))" > /tmp/ptz_live.conf.tmp && \
+			_snum=1; _sden=1
+			if [ "$_use_spd" -gt 0 ] && [ "$_base_spd" -gt 0 ]; then
+				_snum="$_use_spd"; _sden="$_base_spd"
+			fi
+			printf "BASE_PAN=%s\nBASE_TILT=%s\nBASE_FOCUS=%s\nDP=%s\nDT=%s\nDF=%s\nSTART_MS=%s\nEND_MS=%s\nSCALE_NUM=%s\nSCALE_DEN=%s\nMOVING=1\n" \
+				"$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$_ldp" "$_ldt" "$_ldf" "$t0" "$((t0 + _dur_ms))" "$_snum" "$_sden" > /tmp/ptz_live.conf.tmp && \
 				mv /tmp/ptz_live.conf.tmp /tmp/ptz_live.conf
 		fi
 		_cli_cmd="/usr/bin/motors-cli --socket /run/motorsd.sock"
@@ -404,14 +408,19 @@ ptz_drive_pan_tilt_ms() {
 		_short=0
 		[ "$_chunk" -ge 300 ] && [ "$_el" -lt $((_chunk - 180)) ] && _short=1
 		if [ "$_rc" -ne 0 ] || [ -f /tmp/ptz_job.cancel ] || [ "$_short" -eq 1 ]; then
-			if [ "$_el" -ge 20 ]; then
+			if [ -S "$MOTORSD_SOCK" ]; then
+				ptz_read_pos
+				ptz_persist_pos
+			elif [ "$_el" -ge 20 ]; then
 				ptz_read_pos
 				ptz_write_pos $((PAN_MS + _dp * _el)) $((TILT_MS + _dt * _el)) "$FOCUS_MS" 1
 			fi
 			return 1
 		fi
-		ptz_read_pos
-		ptz_write_pos $((PAN_MS + _dp * _chunk)) $((TILT_MS + _dt * _chunk)) "$FOCUS_MS" 0
+		if [ ! -S "$MOTORSD_SOCK" ]; then
+			ptz_read_pos
+			ptz_write_pos $((PAN_MS + _dp * _chunk)) $((TILT_MS + _dt * _chunk)) "$FOCUS_MS" 0
+		fi
 		_rem_p=$((_rem_p - _chunk))
 		_rem_t=$((_rem_t - _chunk))
 		if [ "$_rem_p" -ge 30 ] || [ "$_rem_t" -ge 30 ]; then
