@@ -221,6 +221,12 @@ focus_label="Focus"
 		<button type="button" class="mj-ptz-fnbtn mj-ptz-preset-btn" data-preset="clear" title="Forget this preset">Delete</button>
 	</div>
 </div>
+<!-- Calibrate: drive the head into both of its stops so its step count is
+     right again. Revealed by preview-ptz.js only when GET /ptz says
+     " calibrate=1", or " calibrating=1" while one runs (ptz-presets.js). -->
+<div id="mj-ptz-calibrate" class="mj-ptz-speed mj-ptz-presets" role="group" aria-label="Calibration" hidden>
+	<button type="button" id="mj-ptz-calibrate-btn" class="mj-ptz-fnbtn mj-ptz-preset-btn" title="Drive the head into both of its stops, so it knows where it is again">Calibrate</button>
+</div>
 <% fi %>
 <% else %>
 <% if has_cap pan || has_cap tilt; then %>
