@@ -8936,6 +8936,28 @@
 	let ircutSample = null;
 	let ircutStats = { flips: 0, conflictS: 0 };
 	let ircutBusy = false;
+	// The motor driver's capability line (IRCUT.motorDriven): a filter the
+	// pan/tilt chip moves has no pin to show, and without this the panel
+	// said nothing moves it. null until the camera has answered, which
+	// holds back only the finding a missing answer could make wrong. Asked
+	// while the panel is painted, one ask at a time, and a failed one again
+	// half a minute later rather than on every heartbeat.
+	let ircutCaps = null, ircutCapsAsking = false, ircutCapsAt = 0;
+	function askIrcutCaps() {
+		if (!IRCUT || ircutCaps !== null || ircutCapsAsking ||
+			Date.now() - ircutCapsAt < 30000) return;
+		ircutCapsAsking = true;
+		ircutCapsAt = Date.now();
+		apiFetch('/ptz', { credentials: 'same-origin', cache: 'no-store' })
+			.then(r => Promise.resolve(r.ok ? r.text() : '').then(t => IRCUT.motorLine(r.status, t)))
+			.catch(() => null)
+			.then((c) => {
+				ircutCapsAsking = false;
+				ircutCaps = c;
+				paintFindings();
+				syncTestBtn();
+			});
+	}
 
 	// Subscribed once for the page rather than once per mount: main.js keeps no
 	// unsubscribe, so re-subscribing on every visit to this section would leave
@@ -9130,7 +9152,13 @@
 				'it was given before — so save first, or the verdict is about the ' +
 				'wiring you have just replaced.';
 		if (!isNumish(nm.irCutPin1))
-			return 'Nothing is connected to the filter yet, so there is nothing to test.';
+			// The test pulses the camera's own pads. A filter the motor chip
+			// moves has none, and is moved only by a switch of day and night.
+			return IRCUT.motorDriven(ircutCaps)
+				? 'The motor driver moves this filter, with day and night, and ' +
+					'this test drives only a filter wired to the camera\'s own pins. ' +
+					'Switch the camera to night and back to see it move.'
+				: 'Nothing is connected to the filter yet, so there is nothing to test.';
 		// Parked outranks wired: the daemon refuses to move a parked filter,
 		// so the test's toggle would silently do nothing and every verdict
 		// would read "stuck" on a filter that is fine.
@@ -9197,7 +9225,8 @@
 	function paintFindings() {
 		const box = document.getElementById('mj-ircut-findings');
 		if (!box || !IRCUT) return;
-		const found = IRCUT.diagnose(nightCfg(), ircutSample, ircutStats);
+		askIrcutCaps();
+		const found = IRCUT.diagnose(nightCfg(), ircutSample, ircutStats, null, null, ircutCaps);
 		box.innerHTML = '';
 		found.forEach((f) => {
 			const cls = f.level === 'danger' ? 'alert-danger'

@@ -203,6 +203,23 @@
 	const IC = window.MajesticIrcut;
 	const ircutTrack = IC ? IC.tracker() : null;
 	let nmCfg = null;
+	// The motor driver's capability line, for a filter its chip moves rather
+	// than a pin (IC.motorDriven). undefined until the first answer, so the
+	// banner waits for it as it waits for the config: painting first would
+	// accuse such a camera for as long as the ask took. After that it is
+	// what IC.motorLine() made of the reply, and null (could not ask) is asked
+	// again on the wiring refresh's beat rather than once per heartbeat.
+	let ptzCaps;
+	let ptzCapsAt = 0;
+	function askPtzCaps() {
+		if (!IC) return;
+		ptzCapsAt = Date.now();
+		apiFetch('/ptz', { credentials: 'same-origin', cache: 'no-store' })
+			.then(r => Promise.resolve(r.ok ? r.text() : '').then(t => IC.motorLine(r.status, t)))
+			.catch(() => null)
+			.then((c) => { ptzCaps = c; paintIrcut(); });
+	}
+	askPtzCaps();
 	if (IC) mjConfig().then(c => {
 		// mjConfig() resolves {} when the fetch failed, and an empty config
 		// would diagnose as "no IR-cut pins configured" — a fetch that did not
@@ -268,6 +285,8 @@
 	// back the banner the write had just answered.
 	let wiringGen = 0;
 	function refreshWiring() {
+		if (IC && ptzCaps === null && Date.now() - ptzCapsAt >= WIRING_REFRESH_MS)
+			askPtzCaps();
 		if (!IC || !nmCfg || !ircutTested()) return;
 		const now = Date.now();
 		if (now - wiringAt < WIRING_REFRESH_MS) return;
@@ -352,7 +371,7 @@
 					wiringGen++;
 					nmCfg = now;
 					const f = IC.diagnose(now, ircutSample, ircutTrackNow, ircutPic,
-						ircutTested()).filter(x => x.level !== 'info')[0];
+						ircutTested(), ptzCaps).filter(x => x.level !== 'info')[0];
 					if (!IC.unfittedOffer(now, f)) return;
 					wiringGen++;
 					return apiFetch('/api/v1/config', {
@@ -414,9 +433,9 @@
 		// stands until something else repaints, which on a camera whose heartbeat
 		// is down is never. Every other caller already refused to paint here;
 		// this refuses centrally so a new one cannot forget.
-		if (!IC || !nmCfg) return;
-		const f = IC.diagnose(nmCfg, ircutSample, ircutTrackNow, ircutPic, ircutTested())
-			.filter(x => x.level !== 'info')[0];
+		if (!IC || !nmCfg || ptzCaps === undefined) return;
+		const f = IC.diagnose(nmCfg, ircutSample, ircutTrackNow, ircutPic, ircutTested(),
+			ptzCaps).filter(x => x.level !== 'info')[0];
 
 		if (f) {
 			setSeverity('#st-alert-ircut', f.level);
