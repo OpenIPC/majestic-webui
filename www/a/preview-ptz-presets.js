@@ -31,6 +31,17 @@
 		'.mj-pr-btn.danger{background:rgba(220,53,69,.2);border-color:rgba(220,53,69,.45);color:#ff8787}',
 		'.mj-pr-tourbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:7px 12px;font-size:.78rem;color:#ced4da}',
 		'.mj-pr-tourbar-ctrl{display:flex;align-items:center;gap:6px}',
+		'.mj-pr-limits{display:flex;flex-direction:column;gap:6px;background:rgba(255,255,255,.035);border:1px solid rgba(255,255,255,.1);border-radius:8px;padding:8px 12px;font-size:.76rem;color:#ced4da}',
+		'.mj-pr-limits-row{display:flex;align-items:center;flex-wrap:wrap;gap:6px}',
+		'.mj-pr-limits-row .mj-pr-input{width:74px;padding:3px 6px;font-size:.75rem}',
+		'.mj-pr-limits-row .mj-pr-btn{padding:3px 7px;font-size:.71rem}',
+		'.mj-lim-hud{position:absolute;left:14px;top:14px;z-index:42;width:min(320px,calc(100% - 28px));background:rgba(14,17,24,.92);backdrop-filter:blur(8px);border:1px solid rgba(255,255,255,.22);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.6);color:#e9ecef;font-size:.76rem;overflow:hidden}',
+		'.mj-lim-hud[hidden]{display:none}',
+		'.mj-lim-hdr{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:7px 10px;border-bottom:1px solid rgba(255,255,255,.12);cursor:grab;user-select:none;touch-action:none;font-weight:600;color:#fff}',
+		'.mj-lim-body{padding:8px 10px;display:flex;flex-direction:column;gap:7px}',
+		'.mj-lim-grid2{display:grid;grid-template-columns:1fr 1fr;gap:5px}',
+		'.mj-lim-grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}',
+		'.mj-lim-hud .mj-pr-btn{padding:4px 6px;font-size:.71rem;text-align:center}',
 		'.mj-pr-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:10px}',
 		'.mj-pr-card{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.12);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:8px}',
 		'.mj-pr-card-top{display:flex;justify-content:space-between;align-items:flex-start;gap:6px}',
@@ -55,6 +66,138 @@
 		'<path d="M5 3.5h10a1 1 0 0 1 1 1v12l-6-3.5-6 3.5v-12a1 1 0 0 1 1-1z"></path>' +
 		'</svg><span>Presets</span>';
 	fn.appendChild(prBtn);
+
+	const limBtn = document.createElement('button');
+	limBtn.type = 'button';
+	limBtn.className = 'mj-ptz-fnbtn';
+	limBtn.setAttribute('aria-label', 'Calibrate PTZ software end-stops');
+	limBtn.title = 'Interactive Live-View End-Stop Calibration: pan/tilt to edges and mark limits';
+	limBtn.innerHTML =
+		'<svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+		'<path d="M4 3v14M16 3v14M6.5 10h7M8.5 8l-2 2 2 2M11.5 8l2 2-2 2"></path>' +
+		'</svg><span>Limits</span>';
+	fn.appendChild(limBtn);
+
+	const limHud = document.createElement('div');
+	limHud.className = 'mj-lim-hud';
+	limHud.hidden = true;
+	limHud.innerHTML =
+		'<div class="mj-lim-hdr" data-lh="drag">' +
+		'  <span>End-Stop Calibration</span>' +
+		'  <span style="display:inline-flex;gap:4px;align-items:center">' +
+		'    <button type="button" class="mj-pr-btn" data-lh="help_btn" style="padding:1px 7px;font-size:.74rem" title="Show/hide calibration instructions">?</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh="close" style="padding:1px 7px;font-size:.74rem" title="Close">&times;</button>' +
+		'  </span>' +
+		'</div>' +
+		'<div class="mj-lim-body">' +
+		'  <div data-lh="help_box" hidden style="font-size:.71rem;color:#ced4da;line-height:1.35;background:rgba(255,255,255,.04);padding:5px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.08)">' +
+		'    <strong>How to calibrate:</strong><br>' +
+		'    &bull; <strong>Target (Soft / Hard)</strong>: Hard (red) = outer physical stops (enforced even when Soft is OFF). Soft (green) = inner working stops (always kept inside Hard).<br>' +
+		'    &bull; <strong>Action (Set / Sync / Go)</strong>: <strong>Set</strong> marks the stop at current view; <strong>Sync</strong> resets current position to a saved stop after motor slip; <strong>Go</strong> moves the camera to that saved stop.' +
+		'  </div>' +
+		'  <div data-lh="pos" style="color:#cfe2ff;font-weight:600">Pan: 0ms · Tilt: 0ms</div>' +
+		'  <div data-lh="viz" style="position:relative;height:96px;background:rgba(0,0,0,.38);border:1px solid rgba(255,255,255,.12);border-radius:6px;overflow:hidden"></div>' +
+		'  <div style="display:flex;gap:10px;font-size:.68rem;color:#adb5bd;justify-content:center">' +
+		'    <span><span style="color:#4dabf7">&#9679;</span> Live</span>' +
+		'    <span><span style="color:#f1f3f5">&#9679;</span> Presets</span>' +
+		'    <span><span style="color:#51cf66">&#9644;</span> Soft</span>' +
+		'    <span><span style="color:#ff6b6b">&#9644;</span> Hard</span>' +
+		'  </div>' +
+		'  <div style="display:flex;gap:4px;align-items:center">' +
+		'    <button type="button" class="mj-pr-btn" data-lh="zero_origin" style="flex:1" title="Set current view as Origin (0,0) and shift all presets &amp; limits to match">Set Origin (0,0)</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh="open_presets" title="Open Presets &amp; Calibration modal">Presets&#8230;</button>' +
+		'  </div>' +
+		'  <div style="display:flex;gap:4px;align-items:center">' +
+		'    <select class="mj-pr-select" data-lh="ref_sel" style="flex:1;padding:3px 6px;font-size:.72rem" title="Choose which alignment snapshot to snap or overlay">' +
+		'      <option value="bl">Ref: Bottom-Left</option>' +
+		'      <option value="tr">Ref: Top-Right</option>' +
+		'      <option value="home">Ref: Origin/Home</option>' +
+		'    </select>' +
+		'    <button type="button" class="mj-pr-btn" data-lh="snap_ref" title="Capture center alignment snapshot for selected Ref">&#128247; Snap</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh="overlay" title="Toggle semi-transparent center patch overlay on live video">Overlay: OFF</button>' +
+		'  </div>' +
+		'  <div style="display:flex;flex-direction:column;gap:4px;padding-top:3px;border-top:1px solid rgba(255,255,255,.08)">' +
+		'    <div style="display:flex;align-items:center;gap:4px">' +
+		'      <span style="font-size:.7rem;color:#adb5bd;min-width:42px">Target:</span>' +
+		'      <button type="button" class="mj-pr-btn active" data-lh-target="soft" style="flex:1" title="Operate on inner Soft Limits">Soft</button>' +
+		'      <button type="button" class="mj-pr-btn" data-lh-target="hard" style="flex:1" title="Operate on outer Hard Limits">Hard</button>' +
+		'    </div>' +
+		'    <div style="display:flex;align-items:center;gap:4px">' +
+		'      <span style="font-size:.7rem;color:#adb5bd;min-width:42px">Action:</span>' +
+		'      <button type="button" class="mj-pr-btn" data-lh-action="go" style="flex:1" title="Move camera to saved stop">Go</button>' +
+		'      <button type="button" class="mj-pr-btn active" data-lh-action="set" style="flex:1" title="Save stop at current camera position">Set</button>' +
+		'      <button type="button" class="mj-pr-btn" data-lh-action="sync" style="flex:1" title="Reset current camera position to saved stop (fixes drift)">Sync</button>' +
+		'    </div>' +
+		'  </div>' +
+		'  <div class="mj-lim-grid2">' +
+		'    <button type="button" class="mj-pr-btn primary" data-lh-act="mark_bl">&#8601; Set Soft BL</button>' +
+		'    <button type="button" class="mj-pr-btn primary" data-lh-act="mark_tr">&#8599; Set Soft TR</button>' +
+		'  </div>' +
+		'  <div class="mj-lim-grid4">' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_pan_min">Set &#8592;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_tilt_max">Set &#8593;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_tilt_min">Set &#8595;</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh-act="mark_pan_max">Set &#8594;</button>' +
+		'  </div>' +
+		'  <div data-lh="bounds" style="font-size:.72rem;color:#adb5bd;line-height:1.35">Soft: Off · Hard: Off</div>' +
+		'  <div data-lh="msg" style="font-size:.71rem;color:#9ec5fe;min-height:1em">Ready.</div>' +
+		'  <div style="display:flex;gap:4px;justify-content:space-between;flex-wrap:wrap;padding-top:2px;border-top:1px solid rgba(255,255,255,.1)">' +
+		'    <button type="button" class="mj-pr-btn" data-lh="toggle" title="Enable or disable Soft Limits without erasing bounds">Soft Limits: OFF</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh="toggle_hard" title="Enable or disable Hard Limits without erasing bounds">Hard Limits: OFF</button>' +
+		'    <button type="button" class="mj-pr-btn danger" data-lh-act="clear_hard" title="Disable and clear all Hard end-stops">Clear Hard</button>' +
+		'    <button type="button" class="mj-pr-btn danger" data-lh-act="clear_all" title="Disable and clear all Soft end-stops">Clear Soft</button>' +
+		'    <button type="button" class="mj-pr-btn" data-lh="done">Done</button>' +
+		'  </div>' +
+		'</div>';
+	stage.appendChild(limHud);
+
+	const centerReticle = document.createElement('div');
+	centerReticle.hidden = true;
+	centerReticle.style.cssText = 'position:absolute;left:50%;top:50%;width:28px;height:28px;transform:translate(-50%,-50%);pointer-events:none;z-index:30';
+	centerReticle.innerHTML =
+		'<svg viewBox="0 0 28 28" width="28" height="28" style="display:block">' +
+		'<line x1="14" y1="1" x2="14" y2="9" stroke="rgba(255,255,255,0.85)" stroke-width="1.5"/>' +
+		'<line x1="14" y1="19" x2="14" y2="27" stroke="rgba(255,255,255,0.85)" stroke-width="1.5"/>' +
+		'<line x1="1" y1="14" x2="9" y2="14" stroke="rgba(255,255,255,0.85)" stroke-width="1.5"/>' +
+		'<line x1="19" y1="14" x2="27" y2="14" stroke="rgba(255,255,255,0.85)" stroke-width="1.5"/>' +
+		'<circle cx="14" cy="14" r="2.8" fill="#ffd43b" stroke="#000" stroke-width="1"/>' +
+		'</svg>';
+	stage.appendChild(centerReticle);
+
+	const homeGhost = document.createElement('div');
+	homeGhost.hidden = true;
+	homeGhost.style.cssText = 'position:absolute;left:50%;top:50%;width:30%;height:30%;transform:translate(-50%,-50%);pointer-events:none;z-index:31;border:1.5px dashed rgba(255,212,59,0.9);border-radius:6px;overflow:hidden;box-shadow:0 0 0 1px rgba(0,0,0,0.5)';
+	const homeGhostImg = document.createElement('img');
+	homeGhostImg.alt = 'Alignment overlay';
+	homeGhostImg.style.cssText = 'position:absolute;left:50%;top:50%;width:333.333%;height:333.333%;max-width:none;transform:translate(-50%,-50%);object-fit:cover;opacity:0.5;pointer-events:none';
+	const homeGhostTag = document.createElement('div');
+	homeGhostTag.style.cssText = 'position:absolute;left:4px;top:4px;z-index:2;padding:1px 5px;border-radius:4px;font-size:10px;font-weight:700;background:rgba(0,0,0,0.68);color:#ffd43b;pointer-events:none';
+	homeGhost.appendChild(homeGhostImg);
+	homeGhost.appendChild(homeGhostTag);
+	stage.appendChild(homeGhost);
+
+	(function makeLimHudDraggable() {
+		const hdr = limHud.querySelector('[data-lh="drag"]');
+		if (!hdr) return;
+		let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+		hdr.addEventListener('pointerdown', e => {
+			if (e.target && e.target.closest('button,select')) return;
+			dragging = true;
+			const r = limHud.getBoundingClientRect();
+			const sr = stage.getBoundingClientRect();
+			sx = e.clientX; sy = e.clientY;
+			ox = r.left - sr.left; oy = r.top - sr.top;
+			try { hdr.setPointerCapture(e.pointerId); } catch (err) {}
+		});
+		hdr.addEventListener('pointermove', e => {
+			if (!dragging) return;
+			const maxX = Math.max(4, stage.clientWidth - limHud.offsetWidth - 4);
+			const maxY = Math.max(4, stage.clientHeight - limHud.offsetHeight - 4);
+			limHud.style.left = Math.max(4, Math.min(maxX, ox + (e.clientX - sx))) + 'px';
+			limHud.style.top = Math.max(4, Math.min(maxY, oy + (e.clientY - sy))) + 'px';
+		});
+		hdr.addEventListener('pointerup', () => { dragging = false; });
+	})();
 
 	const modal = document.createElement('div');
 	modal.className = 'mj-pr-modal';
@@ -126,6 +269,30 @@
 		'          <option value="5">5s</option><option value="10" selected>10s</option><option value="15">15s</option><option value="30">30s</option><option value="60">60s</option>' +
 		'        </select></label>' +
 		'        <button type="button" class="mj-pr-btn" data-pr="tour">Start Tour</button>' +
+		'      </div>' +
+		'    </div>' +
+		'    <div class="mj-pr-limits">' +
+		'      <div class="mj-pr-limits-row" style="justify-content:space-between">' +
+		'        <span><strong>Software End-Stops (ms)</strong> <span data-pr="limstatus" style="opacity:.8;margin-left:6px">Pan: Off · Tilt: Off</span></span>' +
+		'        <button type="button" class="mj-pr-btn primary" data-pr="lim_apply" style="padding:3px 9px;font-size:.72rem">Apply Limits</button>' +
+		'      </div>' +
+		'      <div class="mj-pr-limits-row">' +
+		'        <label style="display:inline-flex;align-items:center;gap:4px;min-width:54px"><input type="checkbox" data-pr="lim_pan_en"> Pan</label>' +
+		'        <input type="number" class="mj-pr-input" data-pr="lim_pan_min" placeholder="Left ms" title="Minimum Pan (ms)">' +
+		'        <span>..</span>' +
+		'        <input type="number" class="mj-pr-input" data-pr="lim_pan_max" placeholder="Right ms" title="Maximum Pan (ms)">' +
+		'        <button type="button" class="mj-pr-btn" data-lim="mark_pan_min" title="Use current Pan position as Left stop">Set Left</button>' +
+		'        <button type="button" class="mj-pr-btn" data-lim="mark_pan_max" title="Use current Pan position as Right stop">Set Right</button>' +
+		'        <button type="button" class="mj-pr-btn danger" data-lim="clear_pan" title="Disable and clear Pan software limits">Clear</button>' +
+		'      </div>' +
+		'      <div class="mj-pr-limits-row">' +
+		'        <label style="display:inline-flex;align-items:center;gap:4px;min-width:54px"><input type="checkbox" data-pr="lim_tilt_en"> Tilt</label>' +
+		'        <input type="number" class="mj-pr-input" data-pr="lim_tilt_min" placeholder="Down ms" title="Minimum Tilt (ms)">' +
+		'        <span>..</span>' +
+		'        <input type="number" class="mj-pr-input" data-pr="lim_tilt_max" placeholder="Up ms" title="Maximum Tilt (ms)">' +
+		'        <button type="button" class="mj-pr-btn" data-lim="mark_tilt_min" title="Use current Tilt position as Down stop">Set Down</button>' +
+		'        <button type="button" class="mj-pr-btn" data-lim="mark_tilt_max" title="Use current Tilt position as Up stop">Set Up</button>' +
+		'        <button type="button" class="mj-pr-btn danger" data-lim="clear_tilt" title="Disable and clear Tilt software limits">Clear</button>' +
 		'      </div>' +
 		'    </div>' +
 		'    <div class="mj-pr-form">' +
@@ -212,6 +379,8 @@
 
 	['pointerdown', 'pointerup', 'click', 'dblclick', 'keydown'].forEach(ev => {
 		prBtn.addEventListener(ev, e => e.stopPropagation());
+		limBtn.addEventListener(ev, e => e.stopPropagation());
+		limHud.addEventListener(ev, e => e.stopPropagation());
 		modal.addEventListener(ev, e => e.stopPropagation());
 		popMap.addEventListener(ev, e => e.stopPropagation());
 	});
@@ -222,6 +391,12 @@
 	let currentPan = 0;
 	let currentTilt = 0;
 	let currentFocus = 0;
+	let currentLimits = {
+		pan_enabled: false, pan_min_ms: 0, pan_max_ms: 0,
+		tilt_enabled: false, tilt_min_ms: 0, tilt_max_ms: 0,
+		hard_pan_enabled: false, hard_pan_min_ms: 0, hard_pan_max_ms: 0,
+		hard_tilt_enabled: false, hard_tilt_min_ms: 0, hard_tilt_max_ms: 0
+	};
 	let busy = false;
 	let tourTimer = 0;
 	let tourIdx = 0;
@@ -258,6 +433,11 @@
 	let selectedMapPresetId = null;
 	let hasMapBg = false;
 	let mapBgVer = Date.now();
+	let hasHomeRef = false;
+	let refFlags = { home: false, bl: false, tr: false };
+	let activeRefKey = 'bl';
+	let homeRefVer = Date.now();
+	let homeOverlayOn = false;
 	let mapView = { xPct: 0, yPct: 0, scale: 1 };
 	try {
 		const savedMv = JSON.parse(localStorage.getItem('openipc.ptz.mapView') || 'null');
@@ -313,6 +493,10 @@
 			if (typeof p.pan_ms === 'number') ptsPan.push(p.pan_ms);
 			if (typeof p.tilt_ms === 'number') ptsTilt.push(p.tilt_ms);
 		});
+		if (currentLimits.pan_min_ms || currentLimits.pan_max_ms) ptsPan.push(currentLimits.pan_min_ms, currentLimits.pan_max_ms);
+		if (currentLimits.tilt_min_ms || currentLimits.tilt_max_ms) ptsTilt.push(currentLimits.tilt_min_ms, currentLimits.tilt_max_ms);
+		if (currentLimits.hard_pan_min_ms || currentLimits.hard_pan_max_ms) ptsPan.push(currentLimits.hard_pan_min_ms, currentLimits.hard_pan_max_ms);
+		if (currentLimits.hard_tilt_min_ms || currentLimits.hard_tilt_max_ms) ptsTilt.push(currentLimits.hard_tilt_min_ms, currentLimits.hard_tilt_max_ms);
 		if (!ptsPan.length) {
 			ptsPan.push(currentPan || 0, 0);
 			ptsTilt.push(currentTilt || 0, 0);
@@ -353,6 +537,28 @@
 		svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
 		svg.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:2';
 		targetEl.appendChild(svg);
+		const addMapRect = (x1Pct, y1Pct, x2Pct, y2Pct, col, dashed) => {
+			const rx1 = (Math.min(x1Pct, x2Pct) / 100) * W;
+			const rx2 = (Math.max(x1Pct, x2Pct) / 100) * W;
+			const ry1 = (Math.min(y1Pct, y2Pct) / 100) * H;
+			const ry2 = (Math.max(y1Pct, y2Pct) / 100) * H;
+			const rect = document.createElementNS(svgNS, 'rect');
+			rect.setAttribute('x', rx1.toFixed(1));
+			rect.setAttribute('y', ry1.toFixed(1));
+			rect.setAttribute('width', Math.max(1, rx2 - rx1).toFixed(1));
+			rect.setAttribute('height', Math.max(1, ry2 - ry1).toFixed(1));
+			rect.setAttribute('fill', 'none');
+			rect.setAttribute('stroke', col);
+			rect.setAttribute('stroke-width', '1.4');
+			if (dashed) rect.setAttribute('stroke-dasharray', '4 3');
+			svg.appendChild(rect);
+		};
+		if ((currentLimits.hard_pan_max_ms > currentLimits.hard_pan_min_ms) && (currentLimits.hard_tilt_max_ms > currentLimits.hard_tilt_min_ms)) {
+			addMapRect(toX(currentLimits.hard_pan_min_ms), toY(currentLimits.hard_tilt_min_ms), toX(currentLimits.hard_pan_max_ms), toY(currentLimits.hard_tilt_max_ms), '#ff6b6b', !(currentLimits.hard_pan_enabled || currentLimits.hard_tilt_enabled));
+		}
+		if ((currentLimits.pan_max_ms > currentLimits.pan_min_ms) && (currentLimits.tilt_max_ms > currentLimits.tilt_min_ms)) {
+			addMapRect(toX(currentLimits.pan_min_ms), toY(currentLimits.tilt_min_ms), toX(currentLimits.pan_max_ms), toY(currentLimits.tilt_max_ms), '#51cf66', !(currentLimits.pan_enabled || currentLimits.tilt_enabled));
+		}
 
 		const markers = [];
 		presets.forEach(p => {
@@ -561,6 +767,136 @@
 		}
 	}
 
+	function renderLimits() {
+		const st = modal.querySelector('[data-pr="limstatus"]');
+		if (st) {
+			const pTxt = currentLimits.pan_enabled ? (currentLimits.pan_min_ms + '..' + currentLimits.pan_max_ms + 'ms') : 'Off';
+			const tTxt = currentLimits.tilt_enabled ? (currentLimits.tilt_min_ms + '..' + currentLimits.tilt_max_ms + 'ms') : 'Off';
+			st.textContent = 'Pan: ' + pTxt + ' · Tilt: ' + tTxt;
+		}
+		const pEn = modal.querySelector('[data-pr="lim_pan_en"]');
+		const pMin = modal.querySelector('[data-pr="lim_pan_min"]');
+		const pMax = modal.querySelector('[data-pr="lim_pan_max"]');
+		const tEn = modal.querySelector('[data-pr="lim_tilt_en"]');
+		const tMin = modal.querySelector('[data-pr="lim_tilt_min"]');
+		const tMax = modal.querySelector('[data-pr="lim_tilt_max"]');
+		if (pEn && document.activeElement !== pEn) pEn.checked = !!currentLimits.pan_enabled;
+		if (pMin && document.activeElement !== pMin) pMin.value = String(currentLimits.pan_min_ms || 0);
+		if (pMax && document.activeElement !== pMax) pMax.value = String(currentLimits.pan_max_ms || 0);
+		if (tEn && document.activeElement !== tEn) tEn.checked = !!currentLimits.tilt_enabled;
+		if (tMin && document.activeElement !== tMin) tMin.value = String(currentLimits.tilt_min_ms || 0);
+		if (tMax && document.activeElement !== tMax) tMax.value = String(currentLimits.tilt_max_ms || 0);
+		const lhPos = limHud.querySelector('[data-lh="pos"]');
+		if (lhPos) lhPos.textContent = fmtAxis('Pan', currentPan) + ' · ' + fmtAxis('Tilt', currentTilt);
+		if (!limHud.hidden) renderLimViz();
+		const lhBounds = limHud.querySelector('[data-lh="bounds"]');
+		if (lhBounds) {
+			const fmtLim = (en, mn, mx) => en ? ('ON ' + mn + '..' + mx) : ((mn || mx) ? ('OFF ' + mn + '..' + mx) : 'Off');
+			lhBounds.textContent = 'Soft P[' + fmtLim(currentLimits.pan_enabled, currentLimits.pan_min_ms, currentLimits.pan_max_ms) +
+				'] T[' + fmtLim(currentLimits.tilt_enabled, currentLimits.tilt_min_ms, currentLimits.tilt_max_ms) + '] · Hard P[' +
+				fmtLim(currentLimits.hard_pan_enabled, currentLimits.hard_pan_min_ms, currentLimits.hard_pan_max_ms) +
+				'] T[' + fmtLim(currentLimits.hard_tilt_enabled, currentLimits.hard_tilt_min_ms, currentLimits.hard_tilt_max_ms) + ']';
+		}
+		const lhToggle = limHud.querySelector('[data-lh="toggle"]');
+		if (lhToggle) {
+			const anyActive = currentLimits.pan_enabled || currentLimits.tilt_enabled;
+			const canResume = (currentLimits.pan_max_ms > currentLimits.pan_min_ms) || (currentLimits.tilt_max_ms > currentLimits.tilt_min_ms);
+			lhToggle.textContent = anyActive ? 'Soft Limits: ON' : 'Soft Limits: OFF';
+			lhToggle.classList.toggle('active', anyActive);
+			lhToggle.disabled = !anyActive && !canResume;
+			lhToggle.style.opacity = lhToggle.disabled ? '0.45' : '1';
+		}
+		const lhToggleHard = limHud.querySelector('[data-lh="toggle_hard"]');
+		if (lhToggleHard) {
+			const anyHard = currentLimits.hard_pan_enabled || currentLimits.hard_tilt_enabled;
+			const canHard = (currentLimits.hard_pan_max_ms > currentLimits.hard_pan_min_ms) || (currentLimits.hard_tilt_max_ms > currentLimits.hard_tilt_min_ms);
+			lhToggleHard.textContent = anyHard ? 'Hard Limits: ON' : 'Hard Limits: OFF';
+			lhToggleHard.classList.toggle('active', anyHard);
+			lhToggleHard.disabled = !anyHard && !canHard;
+			lhToggleHard.style.opacity = lhToggleHard.disabled ? '0.45' : '1';
+		}
+		renderLimViz();
+	}
+
+	let limMarkMode = 'soft';
+	function renderLimViz() {
+		const viz = limHud.querySelector('[data-lh="viz"]');
+		if (!viz) return;
+		const xs = [currentPan];
+		const ys = [currentTilt];
+		const hp = findHomePreset();
+		presets.forEach(p => {
+			if (typeof p.pan_ms === 'number') xs.push(p.pan_ms);
+			if (typeof p.tilt_ms === 'number') ys.push(p.tilt_ms);
+		});
+		if (currentLimits.pan_min_ms || currentLimits.pan_max_ms) {
+			xs.push(currentLimits.pan_min_ms, currentLimits.pan_max_ms);
+		}
+		if (currentLimits.tilt_min_ms || currentLimits.tilt_max_ms) {
+			ys.push(currentLimits.tilt_min_ms, currentLimits.tilt_max_ms);
+		}
+		if (currentLimits.hard_pan_min_ms || currentLimits.hard_pan_max_ms) {
+			xs.push(currentLimits.hard_pan_min_ms, currentLimits.hard_pan_max_ms);
+		}
+		if (currentLimits.hard_tilt_min_ms || currentLimits.hard_tilt_max_ms) {
+			ys.push(currentLimits.hard_tilt_min_ms, currentLimits.hard_tilt_max_ms);
+		}
+		let minX = Math.min.apply(null, xs), maxX = Math.max.apply(null, xs);
+		let minY = Math.min.apply(null, ys), maxY = Math.max.apply(null, ys);
+		const padX = Math.max(500, Math.round((maxX - minX) * 0.15));
+		const padY = Math.max(500, Math.round((maxY - minY) * 0.15));
+		minX -= padX; maxX += padX; minY -= padY; maxY += padY;
+		const W = 280, H = 96;
+		const toX = x => 10 + ((x - minX) / Math.max(1, maxX - minX)) * (W - 20);
+		const toY = y => (H - 10) - ((y - minY) / Math.max(1, maxY - minY)) * (H - 20);
+		let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="100%" height="100%" style="display:block">';
+		// Hard-limit lines (red solid when enabled, red dashed when disabled)
+		const hpDash = currentLimits.hard_pan_enabled ? '' : ' stroke-dasharray="4 3"';
+		if (currentLimits.hard_pan_enabled || currentLimits.hard_pan_min_ms || currentLimits.hard_pan_max_ms) {
+			const x1 = toX(currentLimits.hard_pan_min_ms).toFixed(1);
+			const x2 = toX(currentLimits.hard_pan_max_ms).toFixed(1);
+			s += '<line x1="' + x1 + '" y1="4" x2="' + x1 + '" y2="' + (H - 4) + '" stroke="#ff6b6b" stroke-width="1.5"' + hpDash + '/>';
+			s += '<line x1="' + x2 + '" y1="4" x2="' + x2 + '" y2="' + (H - 4) + '" stroke="#ff6b6b" stroke-width="1.5"' + hpDash + '/>';
+		}
+		const htDash = currentLimits.hard_tilt_enabled ? '' : ' stroke-dasharray="4 3"';
+		if (currentLimits.hard_tilt_enabled || currentLimits.hard_tilt_min_ms || currentLimits.hard_tilt_max_ms) {
+			const y1 = toY(currentLimits.hard_tilt_min_ms).toFixed(1);
+			const y2 = toY(currentLimits.hard_tilt_max_ms).toFixed(1);
+			s += '<line x1="4" y1="' + y1 + '" x2="' + (W - 4) + '" y2="' + y1 + '" stroke="#ff6b6b" stroke-width="1.5"' + htDash + '/>';
+			s += '<line x1="4" y1="' + y2 + '" x2="' + (W - 4) + '" y2="' + y2 + '" stroke="#ff6b6b" stroke-width="1.5"' + htDash + '/>';
+		}
+		// Soft-limit lines (green solid when enabled, green dashed when disabled)
+		const pDash = currentLimits.pan_enabled ? '' : ' stroke-dasharray="4 3"';
+		if (currentLimits.pan_enabled || currentLimits.pan_min_ms || currentLimits.pan_max_ms) {
+			const x1 = toX(currentLimits.pan_min_ms).toFixed(1);
+			const x2 = toX(currentLimits.pan_max_ms).toFixed(1);
+			s += '<line x1="' + x1 + '" y1="6" x2="' + x1 + '" y2="' + (H - 6) + '" stroke="#51cf66" stroke-width="1.6"' + pDash + '/>';
+			s += '<line x1="' + x2 + '" y1="6" x2="' + x2 + '" y2="' + (H - 6) + '" stroke="#51cf66" stroke-width="1.6"' + pDash + '/>';
+		}
+		const tDash = currentLimits.tilt_enabled ? '' : ' stroke-dasharray="4 3"';
+		if (currentLimits.tilt_enabled || currentLimits.tilt_min_ms || currentLimits.tilt_max_ms) {
+			const y1 = toY(currentLimits.tilt_min_ms).toFixed(1);
+			const y2 = toY(currentLimits.tilt_max_ms).toFixed(1);
+			s += '<line x1="6" y1="' + y1 + '" x2="' + (W - 6) + '" y2="' + y1 + '" stroke="#51cf66" stroke-width="1.6"' + tDash + '/>';
+			s += '<line x1="6" y1="' + y2 + '" x2="' + (W - 6) + '" y2="' + y2 + '" stroke="#51cf66" stroke-width="1.6"' + tDash + '/>';
+		}
+		// Saved preset dots (white, gold for Boot Home)
+		presets.forEach(p => {
+			if (typeof p.pan_ms !== 'number' || typeof p.tilt_ms !== 'number') return;
+			const isH = hp && Number(p.id) === Number(hp.id);
+			const px = toX(p.pan_ms).toFixed(1), py = toY(p.tilt_ms).toFixed(1);
+			const col = isH ? '#ffd43b' : '#f1f3f5';
+			s += '<circle cx="' + px + '" cy="' + py + '" r="' + (isH ? '3.5' : '2.4') + '" fill="' + col + '" stroke="#000" stroke-width="0.8"/>';
+			s += '<text x="' + (Number(px) + 4).toFixed(1) + '" y="' + (Number(py) + 3).toFixed(1) + '" font-size="8" fill="' + col + '" opacity="0.88">#' + p.id + '</text>';
+		});
+		// Live position dot
+		const lx = toX(currentPan).toFixed(1), ly = toY(currentTilt).toFixed(1);
+		s += '<circle cx="' + lx + '" cy="' + ly + '" r="6" fill="rgba(77,171,247,0.28)"/>';
+		s += '<circle cx="' + lx + '" cy="' + ly + '" r="3.2" fill="#4dabf7" stroke="#fff" stroke-width="1"/>';
+		s += '</svg>';
+		viz.innerHTML = s;
+	}
+
 	function renderList(msg) {
 		const list = modal.querySelector('[data-pr="list"]');
 		const magSpan = modal.querySelector('[data-pr="curmag"]');
@@ -574,6 +910,7 @@
 			posLabel.innerHTML = 'Current Camera View: <strong>' +
 				fmtAxis('Pan', currentPan) + ' · ' + fmtAxis('Tilt', currentTilt) + ' · ' + fmtAxis('Focus', currentFocus) + ' · Zoom ' + magStr + '</strong>';
 		}
+		renderLimits();
 		renderHomeAndMap(magStr);
 		if (subEl && msg) subEl.textContent = msg;
 		list.innerHTML = '';
@@ -688,15 +1025,46 @@
 		if (typeof d.pan_ms === 'number') currentPan = d.pan_ms;
 		if (typeof d.tilt_ms === 'number') currentTilt = d.tilt_ms;
 		if (typeof d.focus_ms === 'number') currentFocus = d.focus_ms;
+		if (d.limits && typeof d.limits === 'object') {
+			currentLimits = {
+				pan_enabled: !!d.limits.pan_enabled,
+				pan_min_ms: Number(d.limits.pan_min_ms) || 0,
+				pan_max_ms: Number(d.limits.pan_max_ms) || 0,
+				tilt_enabled: !!d.limits.tilt_enabled,
+				tilt_min_ms: Number(d.limits.tilt_min_ms) || 0,
+				tilt_max_ms: Number(d.limits.tilt_max_ms) || 0,
+				hard_pan_enabled: !!d.limits.hard_pan_enabled,
+				hard_pan_min_ms: Number(d.limits.hard_pan_min_ms) || 0,
+				hard_pan_max_ms: Number(d.limits.hard_pan_max_ms) || 0,
+				hard_tilt_enabled: !!d.limits.hard_tilt_enabled,
+				hard_tilt_min_ms: Number(d.limits.hard_tilt_min_ms) || 0,
+				hard_tilt_max_ms: Number(d.limits.hard_tilt_max_ms) || 0
+			};
+		}
 		if (typeof d.has_map_bg === 'boolean') {
 			hasMapBg = d.has_map_bg;
 			if (d.message && d.message.indexOf('background') >= 0) mapBgVer = Date.now();
 		}
+		if (typeof d.has_home_ref === 'boolean') {
+			hasHomeRef = d.has_home_ref;
+			refFlags.home = d.has_home_ref;
+		}
+		if (d.refs && typeof d.refs === 'object') {
+			refFlags = { home: !!d.refs.home, bl: !!d.refs.bl, tr: !!d.refs.tr };
+			hasHomeRef = refFlags.home;
+		}
+		if (d.message && (d.message.indexOf('alignment snapshot') >= 0 || d.message.indexOf('Home set to') >= 0)) {
+			homeRefVer = Date.now();
+		}
+		syncStageOverlay();
 		updateBtnCount();
 		if (pickNextSlot) {
 			modal.querySelector('[data-pr="slot"]').value = String(nextFreeSlot());
 		}
 		if (!modal.hidden || !popMap.hidden) renderList(d.message);
+		else if (!limHud.hidden) renderLimits();
+		const lhMsg = limHud.querySelector('[data-lh="msg"]');
+		if (lhMsg && d.message) lhMsg.textContent = d.message;
 		const pmStatus = popMap.querySelector('[data-pm="status"]');
 		if (pmStatus && d.message) pmStatus.textContent = '· ' + d.message;
 	}
@@ -708,9 +1076,11 @@
 		if (!msg) return;
 		const subEl = modal.querySelector('[data-pr="sub"]');
 		if (subEl) subEl.textContent = msg;
+		const lhMsg = limHud.querySelector('[data-lh="msg"]');
+		if (lhMsg) lhMsg.textContent = msg;
 		const pmStatus = popMap.querySelector('[data-pm="status"]');
 		if (pmStatus) pmStatus.textContent = '· ' + msg;
-		if (modal.hidden && popMap.hidden) {
+		if (modal.hidden && popMap.hidden && limHud.hidden) {
 			const box = document.getElementById('mj-toasts');
 			if (!box) return;
 			const p = document.createElement('p');
@@ -794,6 +1164,16 @@
 			.finally(() => { busy = false; });
 	}
 
+	function getUiMotorSpeed() {
+		try {
+			const pct = parseInt(localStorage.getItem('openipc.ptz.speedPct') || '100', 10);
+			const clamped = Number.isFinite(pct) ? Math.max(20, Math.min(100, pct)) : 100;
+			return Math.max(20, Math.min(63, Math.round((clamped * 63) / 100)));
+		} catch (e) {
+			return 45;
+		}
+	}
+
 	let gotoGen = 0;
 	function callPreset(p, onDone, keepOpen) {
 		const gen = ++gotoGen;
@@ -805,7 +1185,7 @@
 		if (p.run_af) {
 			document.dispatchEvent(new CustomEvent('mj-ptz-move', { detail: { durationMs: 14000 } }));
 		}
-		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto&id=' + encodeURIComponent(p.id), {
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto&id=' + encodeURIComponent(p.id) + '&speed=' + getUiMotorSpeed(), {
 			method: 'POST',
 			credentials: 'same-origin'
 		})
@@ -985,6 +1365,9 @@
 			posLabel.innerHTML = 'Current Camera View: <strong>' + fmtAxis('Pan', currentPan) +
 				' · ' + fmtAxis('Tilt', currentTilt) + ' · Zoom ' + magStr + '</strong>';
 		}
+		const lhPos = limHud.querySelector('[data-lh="pos"]');
+		if (lhPos) lhPos.textContent = fmtAxis('Pan', currentPan) + ' · ' + fmtAxis('Tilt', currentTilt);
+		if (!limHud.hidden) renderLimViz();
 		[modal.querySelector('[data-pr="map"]'), popMap.querySelector('[data-pm="canvas"]')].forEach(el => {
 			if (el && el._liveDot && el._mapToX && el._mapToY) {
 				el._liveDot.style.left = el._mapToX(currentPan).toFixed(1) + '%';
@@ -993,14 +1376,23 @@
 		});
 	}
 
+	function clampTickAxis(prev, next, enabled, mn, mx) {
+		if (!enabled || mx <= mn) return next;
+		if (next < mn) return prev <= mn ? prev : mn;
+		if (next > mx) return prev >= mx ? prev : mx;
+		return next;
+	}
+
 	function tickLiveAnim() {
-		if (!liveMove || (popMap.hidden && modal.hidden)) {
+		if (!liveMove || (popMap.hidden && modal.hidden && limHud.hidden)) {
 			stopLiveAnim();
 			return;
 		}
 		const now = Date.now();
 		const dtMs = Math.max(0, now - liveMove.lastTick);
 		liveMove.lastTick = now;
+		const prevPan = currentPan;
+		const prevTilt = currentTilt;
 		if (liveMove.endMs && now >= liveMove.endMs) {
 			const rem = Math.max(0, liveMove.endMs - (now - dtMs));
 			currentPan = Math.round(currentPan + liveMove.dp * rem * liveMove.scale);
@@ -1012,6 +1404,10 @@
 			currentTilt = Math.round(currentTilt + liveMove.dt * dtMs * liveMove.scale);
 			currentFocus = Math.round(currentFocus + liveMove.df * dtMs);
 		}
+		currentPan = clampTickAxis(prevPan, currentPan, currentLimits.pan_enabled, currentLimits.pan_min_ms, currentLimits.pan_max_ms);
+		currentPan = clampTickAxis(prevPan, currentPan, currentLimits.hard_pan_enabled, currentLimits.hard_pan_min_ms, currentLimits.hard_pan_max_ms);
+		currentTilt = clampTickAxis(prevTilt, currentTilt, currentLimits.tilt_enabled, currentLimits.tilt_min_ms, currentLimits.tilt_max_ms);
+		currentTilt = clampTickAxis(prevTilt, currentTilt, currentLimits.hard_tilt_enabled, currentLimits.hard_tilt_min_ms, currentLimits.hard_tilt_max_ms);
 		updateLiveMarker();
 	}
 
@@ -1031,7 +1427,7 @@
 			lastTick: now,
 			endMs: durationMs > 0 ? now + durationMs : 0
 		};
-		if (!popMap.hidden || !modal.hidden) {
+		if (!popMap.hidden || !modal.hidden || !limHud.hidden) {
 			liveAnimTimer = setInterval(tickLiveAnim, 50);
 		}
 	}
@@ -1045,7 +1441,7 @@
 	}
 
 	function runPosWatch() {
-		if (!posWatchRunning || (popMap.hidden && modal.hidden)) {
+		if (!posWatchRunning || (popMap.hidden && modal.hidden && limHud.hidden)) {
 			stopPosWatch();
 			return;
 		}
@@ -1062,7 +1458,7 @@
 		})
 			.then(r => (r.ok ? r.json() : null))
 			.then(d => {
-				if (!posWatchRunning || (popMap.hidden && modal.hidden)) return;
+				if (!posWatchRunning || (popMap.hidden && modal.hidden && limHud.hidden)) return;
 				if (d && d.ok) {
 					const ignoreStale = localMoveActive || (!d.moving && Date.now() < suppressPosSyncUntil);
 					const changed = !ignoreStale && (d.pan_ms !== currentPan || d.tilt_ms !== currentTilt ||
@@ -1092,17 +1488,17 @@
 						else renderList();
 					}
 				}
-				setTimeout(runPosWatch, d && d.moving ? 150 : 1000);
+				setTimeout(runPosWatch, (d && d.moving) ? 120 : (!limHud.hidden ? 350 : 1000));
 			})
 			.catch(() => {
-				if (posWatchRunning && (!popMap.hidden || !modal.hidden)) {
+				if (posWatchRunning && (!popMap.hidden || !modal.hidden || !limHud.hidden)) {
 					setTimeout(runPosWatch, 2000);
 				}
 			});
 	}
 
 	function syncPosWatch() {
-		const open = !popMap.hidden || !modal.hidden;
+		const open = !popMap.hidden || !modal.hidden || !limHud.hidden;
 		if (open && !posWatchRunning) {
 			posWatchRunning = true;
 			runPosWatch();
@@ -1118,7 +1514,7 @@
 			localMoveActive = false;
 			suppressPosSyncUntil = Date.now() + 450;
 			stopLiveAnim();
-			if (!popMap.hidden || !modal.hidden) {
+			if (!popMap.hidden || !modal.hidden || !limHud.hidden) {
 				clearTimeout(pmRefreshTimer);
 				pmRefreshTimer = setTimeout(() => loadPresets(false), 450);
 			}
@@ -1131,10 +1527,219 @@
 
 	window.addEventListener('mj:ptz-moved', () => {
 		if (tourActive) stopTour('Tour stopped (manual PTZ move)');
-		if (!popMap.hidden || !modal.hidden) {
+		if (!popMap.hidden || !modal.hidden || !limHud.hidden) {
 			clearTimeout(pmRefreshTimer);
 			pmRefreshTimer = setTimeout(() => loadPresets(false), 600);
 		}
+	});
+
+	function syncStageOverlay() {
+		const open = !limHud.hidden;
+		centerReticle.hidden = !open;
+		const hasCur = !!refFlags[activeRefKey];
+		const ovBtn = limHud.querySelector('[data-lh="overlay"]');
+		if (ovBtn) {
+			const on = homeOverlayOn && hasCur;
+			ovBtn.classList.toggle('active', on);
+			ovBtn.textContent = on ? 'Overlay: ON' : 'Overlay: OFF';
+			ovBtn.disabled = !hasCur;
+			ovBtn.style.opacity = hasCur ? '1' : '0.45';
+		}
+		const refSel = limHud.querySelector('[data-lh="ref_sel"]');
+		if (refSel) {
+			if (refSel.value !== activeRefKey) refSel.value = activeRefKey;
+			refSel.options[0].text = 'Ref: Bottom-Left' + (refFlags.bl ? ' ✓' : '');
+			refSel.options[1].text = 'Ref: Top-Right' + (refFlags.tr ? ' ✓' : '');
+			refSel.options[2].text = 'Ref: Origin/Home' + (refFlags.home ? ' ✓' : '');
+		}
+		if (open && homeOverlayOn && hasCur) {
+			const wantSrc = '/cgi-bin/j/ptz_presets.cgi?act=get_ref&ref=' + encodeURIComponent(activeRefKey) + '&v=' + homeRefVer;
+			if (homeGhostImg.getAttribute('src') !== wantSrc) homeGhostImg.src = wantSrc;
+			homeGhostTag.textContent = activeRefKey === 'bl' ? 'BL REF' : (activeRefKey === 'tr' ? 'TR REF' : 'HOME REF');
+			homeGhost.hidden = false;
+		} else {
+			homeGhost.hidden = true;
+		}
+	}
+
+	function setLimHudOpen(open) {
+		limHud.hidden = !open;
+		limBtn.classList.toggle('active', open);
+		limBtn.setAttribute('aria-pressed', open ? 'true' : 'false');
+		syncStageOverlay();
+		if (open) {
+			renderLimits();
+			loadPresets(false).then(syncPosWatch);
+		} else {
+			syncPosWatch();
+		}
+	}
+
+	limBtn.addEventListener('click', e => {
+		e.preventDefault();
+		setLimHudOpen(limHud.hidden);
+	});
+	limHud.querySelector('[data-lh="help_btn"]').addEventListener('click', () => {
+		const hb = limHud.querySelector('[data-lh="help_box"]');
+		const hbtn = limHud.querySelector('[data-lh="help_btn"]');
+		if (!hb) return;
+		hb.hidden = !hb.hidden;
+		if (hbtn) hbtn.classList.toggle('active', !hb.hidden);
+	});
+	limHud.querySelector('[data-lh="close"]').addEventListener('click', () => setLimHudOpen(false));
+	limHud.querySelector('[data-lh="done"]').addEventListener('click', () => setLimHudOpen(false));
+	let limTarget = 'soft';
+	let limAction = 'set';
+	function updateLimPadLabels() {
+		const verb = limAction === 'sync' ? 'Sync' : (limAction === 'go' ? 'Go' : 'Set');
+		const tgt = limTarget === 'hard' ? 'Hard' : 'Soft';
+		const blBtn = limHud.querySelector('[data-lh-act="mark_bl"]');
+		const trBtn = limHud.querySelector('[data-lh-act="mark_tr"]');
+		const lBtn = limHud.querySelector('[data-lh-act="mark_pan_min"]');
+		const uBtn = limHud.querySelector('[data-lh-act="mark_tilt_max"]');
+		const dBtn = limHud.querySelector('[data-lh-act="mark_tilt_min"]');
+		const rBtn = limHud.querySelector('[data-lh-act="mark_pan_max"]');
+		if (blBtn) blBtn.innerHTML = '&#8601; ' + verb + ' ' + tgt + ' BL';
+		if (trBtn) trBtn.innerHTML = '&#8599; ' + verb + ' ' + tgt + ' TR';
+		if (lBtn) lBtn.innerHTML = verb + ' &#8592;';
+		if (uBtn) uBtn.innerHTML = verb + ' &#8593;';
+		if (dBtn) dBtn.innerHTML = verb + ' &#8595;';
+		if (rBtn) rBtn.innerHTML = verb + ' &#8594;';
+	}
+	limHud.querySelectorAll('[data-lh-target]').forEach(btn => {
+		btn.addEventListener('click', () => {
+			limTarget = btn.dataset.lhTarget === 'hard' ? 'hard' : 'soft';
+			limHud.querySelectorAll('[data-lh-target]').forEach(b => b.classList.toggle('active', b === btn));
+			updateLimPadLabels();
+		});
+	});
+	limHud.querySelectorAll('[data-lh-action]').forEach(btn => {
+		btn.addEventListener('click', () => {
+			limAction = btn.dataset.lhAction === 'sync' ? 'sync' : (btn.dataset.lhAction === 'go' ? 'go' : 'set');
+			limHud.querySelectorAll('[data-lh-action]').forEach(b => b.classList.toggle('active', b === btn));
+			updateLimPadLabels();
+		});
+	});
+	limHud.querySelectorAll('[data-lh-act]').forEach(btn => {
+		btn.addEventListener('click', () => {
+			const mode = btn.dataset.lhAct || '';
+			if (mode === 'clear_all' || mode === 'clear_hard') {
+				const scope = (mode === 'clear_hard') ? 'hard' : 'soft';
+				apiFetch('/cgi-bin/j/ptz_presets.cgi?act=set_limits&limit_scope=' + scope + '&limit_mode=' + encodeURIComponent(mode), {
+					method: 'POST',
+					credentials: 'same-origin'
+				})
+					.then(r => r.ok ? r.json() : null)
+					.then(d => applyData(d, false))
+					.catch(() => {});
+				return;
+			}
+			const scope = limTarget;
+			if (limAction === 'sync') {
+				apiFetch('/cgi-bin/j/ptz_presets.cgi?act=reanchor&limit_scope=' + scope + '&limit_mode=' + encodeURIComponent(mode), {
+					method: 'POST',
+					credentials: 'same-origin'
+				})
+					.then(r => r.ok ? r.json() : null)
+					.then(d => applyData(d, false))
+					.catch(() => {});
+				return;
+			}
+			if (limAction === 'go') {
+				if (busy) return;
+				busy = true;
+				const lhMsg = limHud.querySelector('[data-lh="msg"]');
+				if (lhMsg) lhMsg.textContent = 'Moving to ' + scope + ' stop...';
+				apiFetch('/cgi-bin/j/ptz_presets.cgi?act=goto_limit&limit_scope=' + scope + '&limit_mode=' + encodeURIComponent(mode) + '&speed=' + getUiMotorSpeed(), {
+					method: 'POST',
+					credentials: 'same-origin'
+				})
+					.then(r => r.ok ? r.json() : null)
+					.then(d => applyData(d, false))
+					.catch(() => {})
+					.finally(() => { busy = false; });
+				return;
+			}
+			apiFetch('/cgi-bin/j/ptz_presets.cgi?act=set_limits&limit_scope=' + scope + '&limit_mode=' + encodeURIComponent(mode), {
+				method: 'POST',
+				credentials: 'same-origin'
+			})
+				.then(r => r.ok ? r.json() : null)
+				.then(d => applyData(d, false))
+				.catch(() => {});
+		});
+	});
+	limHud.querySelector('[data-lh="toggle"]').addEventListener('click', () => {
+		const anyActive = currentLimits.pan_enabled || currentLimits.tilt_enabled;
+		const pEn = anyActive ? 0 : (currentLimits.pan_max_ms > currentLimits.pan_min_ms ? 1 : 0);
+		const tEn = anyActive ? 0 : (currentLimits.tilt_max_ms > currentLimits.tilt_min_ms ? 1 : 0);
+		const qs = 'act=set_limits&pan_enabled=' + pEn + '&pan_min_ms=' + currentLimits.pan_min_ms +
+			'&pan_max_ms=' + currentLimits.pan_max_ms + '&tilt_enabled=' + tEn +
+			'&tilt_min_ms=' + currentLimits.tilt_min_ms + '&tilt_max_ms=' + currentLimits.tilt_max_ms;
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?' + qs, { method: 'POST', credentials: 'same-origin' })
+			.then(r => r.ok ? r.json() : null)
+			.then(d => {
+				applyData(d, false);
+				const lhMsg = limHud.querySelector('[data-lh="msg"]');
+				if (lhMsg && d && d.ok) lhMsg.textContent = anyActive ? 'Soft Limits disabled (Hard Limits still enforced if ON).' : 'Soft Limits enabled.';
+			})
+			.catch(() => {});
+	});
+	limHud.querySelector('[data-lh="zero_origin"]').addEventListener('click', () => {
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=zero', { method: 'POST', credentials: 'same-origin' })
+			.then(r => r.ok ? r.json() : null)
+			.then(d => applyData(d, false))
+			.catch(() => {});
+	});
+	limHud.querySelector('[data-lh="open_presets"]').addEventListener('click', () => {
+		modal.hidden = false;
+		renderList();
+		loadPresets(false).then(syncPosWatch);
+	});
+	limHud.querySelector('[data-lh="ref_sel"]').addEventListener('change', e => {
+		activeRefKey = e.target.value || 'bl';
+		syncStageOverlay();
+	});
+	limHud.querySelector('[data-lh="snap_ref"]').addEventListener('click', () => {
+		if (busy) return;
+		busy = true;
+		const key = activeRefKey || 'home';
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=capture_ref&ref=' + encodeURIComponent(key), {
+			method: 'POST',
+			credentials: 'same-origin'
+		})
+			.then(r => r.ok ? r.json() : null)
+			.then(d => {
+				if (d && d.ok) {
+					homeRefVer = Date.now();
+					refFlags[key] = true;
+					if (key === 'home') hasHomeRef = true;
+					applyData(d, false);
+				}
+			})
+			.catch(() => {})
+			.finally(() => { busy = false; });
+	});
+	limHud.querySelector('[data-lh="overlay"]').addEventListener('click', () => {
+		if (!refFlags[activeRefKey]) return;
+		homeOverlayOn = !homeOverlayOn;
+		syncStageOverlay();
+	});
+	limHud.querySelector('[data-lh="toggle_hard"]').addEventListener('click', () => {
+		const anyHard = currentLimits.hard_pan_enabled || currentLimits.hard_tilt_enabled;
+		const hpEn = anyHard ? 0 : (currentLimits.hard_pan_max_ms > currentLimits.hard_pan_min_ms ? 1 : 0);
+		const htEn = anyHard ? 0 : (currentLimits.hard_tilt_max_ms > currentLimits.hard_tilt_min_ms ? 1 : 0);
+		const qs = 'act=set_limits&hard_pan_enabled=' + hpEn + '&hard_pan_min_ms=' + currentLimits.hard_pan_min_ms +
+			'&hard_pan_max_ms=' + currentLimits.hard_pan_max_ms + '&hard_tilt_enabled=' + htEn +
+			'&hard_tilt_min_ms=' + currentLimits.hard_tilt_min_ms + '&hard_tilt_max_ms=' + currentLimits.hard_tilt_max_ms;
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?' + qs, { method: 'POST', credentials: 'same-origin' })
+			.then(r => r.ok ? r.json() : null)
+			.then(d => {
+				applyData(d, false);
+				const lhMsg = limHud.querySelector('[data-lh="msg"]');
+				if (lhMsg && d && d.ok) lhMsg.textContent = anyHard ? 'Hard Limits disabled.' : 'Hard Limits enabled.';
+			})
+			.catch(() => {});
 	});
 
 	prBtn.addEventListener('click', e => {
@@ -1323,6 +1928,32 @@
 	});
 	modal.querySelector('[data-pr="zero"]').addEventListener('click', () => {
 		apiFetch('/cgi-bin/j/ptz_presets.cgi?act=zero', { method: 'POST', credentials: 'same-origin' })
+			.then(r => r.ok ? r.json() : null)
+			.then(d => applyData(d, false))
+			.catch(() => {});
+	});
+	modal.querySelectorAll('[data-lim]').forEach(btn => {
+		btn.addEventListener('click', () => {
+			const mode = btn.dataset.lim || '';
+			apiFetch('/cgi-bin/j/ptz_presets.cgi?act=set_limits&limit_mode=' + encodeURIComponent(mode), {
+				method: 'POST',
+				credentials: 'same-origin'
+			})
+				.then(r => r.ok ? r.json() : null)
+				.then(d => applyData(d, false))
+				.catch(() => {});
+		});
+	});
+	modal.querySelector('[data-pr="lim_apply"]').addEventListener('click', () => {
+		const pEn = modal.querySelector('[data-pr="lim_pan_en"]').checked ? 1 : 0;
+		const pMin = parseInt(modal.querySelector('[data-pr="lim_pan_min"]').value, 10) || 0;
+		const pMax = parseInt(modal.querySelector('[data-pr="lim_pan_max"]').value, 10) || 0;
+		const tEn = modal.querySelector('[data-pr="lim_tilt_en"]').checked ? 1 : 0;
+		const tMin = parseInt(modal.querySelector('[data-pr="lim_tilt_min"]').value, 10) || 0;
+		const tMax = parseInt(modal.querySelector('[data-pr="lim_tilt_max"]').value, 10) || 0;
+		const qs = 'act=set_limits&pan_enabled=' + pEn + '&pan_min_ms=' + pMin + '&pan_max_ms=' + pMax +
+			'&tilt_enabled=' + tEn + '&tilt_min_ms=' + tMin + '&tilt_max_ms=' + tMax;
+		apiFetch('/cgi-bin/j/ptz_presets.cgi?' + qs, { method: 'POST', credentials: 'same-origin' })
 			.then(r => r.ok ? r.json() : null)
 			.then(d => applyData(d, false))
 			.catch(() => {});
