@@ -215,7 +215,7 @@ group('a vehicle reported without a confirmed plate');
 {
 	const st = P.store();
 	st.history({ vehicles: { minutes: 60, read: 18, unconfirmed: 2, blownOut: 3, tooSmall: 1, noPlate: 1, unreadable: 0 }, reads: [
-		{ seq: 9, t: 1795900000000, text: 'E315KH197', conf: 7, chars: [90, 90, 90, 90, 90, 90, 90, 40, 90], vehicle: 701,
+		{ seq: 9, t: 1795900000000, text: 'X404XX150', conf: 7, chars: [90, 90, 90, 90, 90, 90, 90, 40, 90], vehicle: 701,
 			images: false, pictures: 'off', agreed: 1, agreedReads: [{ t: 1795900000000, conf: 7 }],
 			unconfirmed: true, why: 'unsure', looks: 9, plateHeight: 22 },
 		{ seq: 8, t: 1795899990000, text: 'A123BC77', conf: 12, chars: [60, 60, 60, 60, 60, 60, 60, 60], vehicle: 3,
