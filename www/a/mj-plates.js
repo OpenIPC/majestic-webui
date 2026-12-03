@@ -85,6 +85,7 @@
 			return true;
 		}
 
+		const HOWS = ['votes', 'consensus', 'known'];
 		const REASONS = ['kept', 'off', 'aged', 'dropped', 'failed'];
 		let keeping = null;
 		let vehicles = null;
@@ -113,6 +114,7 @@
 					agreedCount: null,
 					unconfirmed: ev.unconfirmed === true,
 					why: null,
+					how: null,
 					looks: null,
 					plateHeight: null,
 					told: false, // the camera's own account of it not in yet
@@ -157,6 +159,9 @@
 						agreedCount: count,
 						unconfirmed: r.unconfirmed === true,
 						why: r.unconfirmed === true && (r.why === 'small' || r.why === 'unsure') ? r.why : null,
+						// what confirmed it: agreeing reads, the vehicle's
+						// reads combined, or a plate this camera knew
+						how: r.unconfirmed !== true && HOWS.indexOf(r.how) >= 0 ? r.how : null,
 						looks: num(r.looks),
 						plateHeight: num(r.plateHeight),
 						told: true,
@@ -198,7 +203,9 @@
 		}
 		let agreedText = null;
 		const count = read.agreedCount || (read.agreed ? read.agreed.length : 0);
-		if (count > 1) agreedText = count + ' reads agreed';
+		if (read.how === 'known') agreedText = 'a plate seen before';
+		else if (read.how === 'consensus') agreedText = 'reads combined';
+		else if (count > 1) agreedText = count + ' reads agreed';
 		else if (count === 1) {
 			// "sure enough on its own" only when the camera said how sure
 			const c = read.agreed && read.agreed[0] ? read.agreed[0].conf : null;
@@ -231,6 +238,8 @@
 		return {
 			doubtful: doubtful && !read.unconfirmed,
 			unconfirmed: unconfirmed,
+			known: read.how === 'known',
+			combined: read.how === 'consensus',
 			looks: typeof read.looks === 'number' && read.looks > 0
 				? (read.looks === 1 ? 'read in one look' : 'read in ' + read.looks + ' looks') : null,
 			plateHeight: typeof read.plateHeight === 'number' && read.plateHeight > 0 ? read.plateHeight : null,
@@ -417,7 +426,13 @@
 		const why = node('div');
 		why.appendChild(node('h4', null, 'Why it was reported'));
 		const count = read.agreedCount || (read.agreed ? read.agreed.length : 0);
-		if (d.unconfirmed) {
+		if (d.known) {
+			why.appendChild(node('p', null, 'Its reads were not sure of every character, but they fit a plate this camera ' +
+				'has confirmed before, differing only in characters they were unsure of, so it was taken as that plate.'));
+		} else if (d.combined) {
+			why.appendChild(node('p', null, 'No two reads gave the same text, but put together character by character ' +
+				'over ' + (read.looks ? read.looks + ' looks' : 'its looks') + ' they were sure of this plate.'));
+		} else if (d.unconfirmed) {
 			why.appendChild(node('p', null, d.unconfirmed + '. This is its best read of ' +
 				(read.looks ? read.looks + ' looks' : 'its looks') +
 				', reported so the vehicle is not missed' +
@@ -591,6 +606,12 @@
 				const badge = node('span', 'mj-plates-badge');
 				badge.appendChild(icon(ICON.warn));
 				badge.appendChild(node('span', null, 'Check this read'));
+				l1.appendChild(badge);
+			}
+			if (d.known) {
+				const badge = node('span', 'mj-plates-badge mj-plates-badge-known');
+				badge.appendChild(icon(ICON.car));
+				badge.appendChild(node('span', null, 'Seen before'));
 				l1.appendChild(badge);
 			}
 			if (d.unconfirmed) {

@@ -234,6 +234,23 @@ group('a vehicle reported without a confirmed plate');
 	check('a confirmed read is neither', dk.unconfirmed === null && !dk.small && dk.looks === 'read in 2 looks');
 	check('a live unconfirmed event is unconfirmed too',
 		(() => { const s2 = P.store(); s2.offer({ src: 'plate', active: true, text: 'A1', read: 1, unconfirmed: true, r: [[1, 2, 3, 4, 2, 5, 6]] }, 1); return s2.reads()[0].unconfirmed; })());
+	const kst = P.store();
+	kst.history({ reads: [
+		{ seq: 3, t: 1795900100000, text: 'X404XX150', conf: 40, chars: [95, 95, 95, 95, 61, 95, 95, 95, 95], vehicle: 9,
+			images: false, pictures: 'off', agreed: 1, how: 'known', looks: 1, plateHeight: 15 },
+		{ seq: 2, t: 1795900090000, text: 'X401XX150', conf: 92, chars: [99, 99, 99, 99, 99, 99, 99, 99, 99], vehicle: 8,
+			images: false, pictures: 'off', agreed: 1, how: 'consensus', looks: 5, plateHeight: 20 },
+		{ seq: 1, t: 1795900080000, text: 'X402XX150', conf: 96, chars: [99, 99, 99, 99, 99, 99, 99, 99, 99], vehicle: 7,
+			images: false, pictures: 'off', agreed: 2, how: 'bogus', looks: 2, plateHeight: 30 },
+	] });
+	const [kn, co, bo] = kst.reads();
+	const dkn = P.describe(kn, true);
+	check('a known plate says it was seen before', dkn.known && !dkn.combined && dkn.agreed === 'a plate seen before');
+	const dco = P.describe(co, true);
+	check('reads combined say so', dco.combined && !dco.known && dco.agreed === 'reads combined');
+	const dbo = P.describe(bo, true);
+	check('a how not known is no how', bo.how === null && !dbo.known && !dbo.combined && dbo.agreed === '2 reads agreed');
+	check('an unconfirmed read has no how', du.known === false && unsure.how === null);
 	const h = P.describeHealth(st.vehicles());
 	check('the hour in a line', h.line === 'Last hour: 25 vehicles · 18 read · 2 unconfirmed · 3 plates blown out · 1 too small · 1 with no plate seen');
 	check('with what to do for blown out and too small plates', h.tips.length === 2 && /IR lamp/.test(h.tips[0]) && /Zoom in/.test(h.tips[1]));
