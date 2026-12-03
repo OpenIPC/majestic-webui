@@ -3852,6 +3852,12 @@ button.mj-osd-chip,
 	color: var(--bs-secondary-color);
 }
 
+/* Taken as a plate this camera confirmed before: blue, for information. */
+.mj-plates-badge.mj-plates-badge-known {
+	background: rgba(var(--bs-info-rgb), 0.15);
+	color: var(--bs-info-text-emphasis);
+}
+
 .mj-plates-health {
 	display: flex;
 	flex-direction: column;
