@@ -2,7 +2,8 @@
  * Named PTZ & Focus Presets Modal for Live Preview
  * Attaches to #mj-ptz-fn (1 column alongside Scenes) and saves/recalls
  * named positions (e.g. "Gate", "Fence", "Lamp", "Window") with persistent
- * Pan/Tilt coordinates (/etc/ptz_pos.conf) + optical zoom + autofocus.
+ * Pan/Tilt coordinates (owned by motorsd via status/set_position, with
+ * /etc/ptz_pos.conf fallback on legacy drivers) + optical zoom + autofocus.
  */
 (function () {
 	const fn = typeof $ === 'function' ? $('#mj-ptz-fn') : document.getElementById('mj-ptz-fn');
@@ -92,7 +93,7 @@
 		'<div class="mj-lim-body">' +
 		'  <div data-lh="help_box" hidden style="font-size:.71rem;color:#ced4da;line-height:1.35;background:rgba(255,255,255,.04);padding:5px 7px;border-radius:6px;border:1px solid rgba(255,255,255,.08)">' +
 		'    <strong>How to calibrate:</strong><br>' +
-		'    &bull; <strong>Target (Soft / Hard)</strong>: Hard (red) = outer physical stops (enforced even when Soft is OFF). Soft (green) = inner working stops (always kept inside Hard).<br>' +
+		'    &bull; <strong>Target (Soft / Hard)</strong>: Both layers are software time-counted bounds enforced by <code>motorsd</code> (they drift if the head slips mechanically). Hard (red) = outer bounds (enforced even when Soft is OFF). Soft (green) = inner working bounds (kept inside Hard).<br>' +
 		'    &bull; <strong>Action (Set / Sync / Go)</strong>: <strong>Set</strong> marks the stop at current view; <strong>Sync</strong> resets current position to a saved stop after motor slip; <strong>Go</strong> moves the camera to that saved stop.' +
 		'  </div>' +
 		'  <div data-lh="pos" style="color:#cfe2ff;font-weight:600">Pan: 0ms · Tilt: 0ms</div>' +
@@ -433,7 +434,7 @@
 	let selectedMapPresetId = null;
 	let hasMapBg = false;
 	let mapBgVer = Date.now();
-	let hasHomeRef = false;
+	let limitsSupported = true;
 	let refFlags = { home: false, bl: false, tr: false };
 	let activeRefKey = 'bl';
 	let homeRefVer = Date.now();
@@ -1047,13 +1048,13 @@
 			hasMapBg = d.has_map_bg;
 			if (d.message && d.message.indexOf('background') >= 0) mapBgVer = Date.now();
 		}
-		if (typeof d.has_home_ref === 'boolean') {
-			hasHomeRef = d.has_home_ref;
-			refFlags.home = d.has_home_ref;
+		if (typeof d.limits_supported === 'boolean') {
+			limitsSupported = d.limits_supported;
+			if (limBtn) limBtn.hidden = !limitsSupported;
+			if (!limitsSupported && !limHud.hidden) setLimHudOpen(false);
 		}
 		if (d.refs && typeof d.refs === 'object') {
 			refFlags = { home: !!d.refs.home, bl: !!d.refs.bl, tr: !!d.refs.tr };
-			hasHomeRef = refFlags.home;
 		}
 		if (d.message && (d.message.indexOf('alignment snapshot') >= 0 || d.message.indexOf('Home set to') >= 0)) {
 			homeRefVer = Date.now();
@@ -1452,7 +1453,7 @@
 			.then(d => {
 				if (!posWatchRunning || (popMap.hidden && modal.hidden && limHud.hidden)) return;
 				if (d && d.ok) {
-					const isDaemonLive = !!(d.moving && d.dp === 0 && d.dt === 0);
+					const isDaemonLive = !!(d.moving && d.live_source === 'motorsd');
 					const ignoreStale = (!isDaemonLive && localMoveActive) || (!d.moving && Date.now() < suppressPosSyncUntil);
 					const changed = !ignoreStale && (d.pan_ms !== currentPan || d.tilt_ms !== currentTilt ||
 						d.focus_ms !== currentFocus ||
@@ -1729,7 +1730,6 @@
 				if (d && d.ok) {
 					homeRefVer = Date.now();
 					refFlags[key] = true;
-					if (key === 'home') hasHomeRef = true;
 					applyData(d, false);
 				}
 			})

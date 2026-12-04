@@ -155,15 +155,12 @@ ptz_read_live_pos() {
 		BASE_PAN="$PAN_MS"
 		BASE_TILT="$TILT_MS"
 		BASE_FOCUS="$FOCUS_MS"
-		DP=0; DT=0; DF=0; START_MS=0; END_MS=0; SCALE_NUM=1; SCALE_DEN=1; MOVING=0
+		DP=0; DT=0; DF=0; START_MS=0; END_MS=0; MOVING=0
 		. /tmp/ptz_live.conf 2>/dev/null
 		NOW_MS=$(ptz_now_ms)
 		case "$NOW_MS" in ''|*[!0-9]*) NOW_MS=0 ;; esac
 		case "$START_MS" in ''|*[!0-9]*) START_MS=0 ;; esac
 		case "$END_MS" in ''|*[!0-9]*) END_MS=0 ;; esac
-		case "$SCALE_NUM" in ''|*[!0-9]*) SCALE_NUM=1 ;; esac
-		case "$SCALE_DEN" in ''|*[!0-9]*) SCALE_DEN=1 ;; esac
-		[ "$SCALE_DEN" -le 0 ] 2>/dev/null && SCALE_DEN=1
 		case "$DP" in ''|*[!0-9-]*) DP=0 ;; esac
 		case "$DT" in ''|*[!0-9-]*) DT=0 ;; esac
 		case "$DF" in ''|*[!0-9-]*) DF=0 ;; esac
@@ -171,9 +168,8 @@ ptz_read_live_pos() {
 		[ "$END_MS" -gt 0 ] && [ "$NOW_MS" -gt "$END_MS" ] && CLAMPED="$END_MS"
 		ELAPSED=0
 		[ "$CLAMPED" -gt "$START_MS" ] && ELAPSED=$((CLAMPED - START_MS))
-		SCALED_PT=$(( (ELAPSED * SCALE_NUM + SCALE_DEN / 2) / SCALE_DEN ))
-		PAN_MS=$((BASE_PAN + DP * SCALED_PT))
-		TILT_MS=$((BASE_TILT + DT * SCALED_PT))
+		PAN_MS=$((BASE_PAN + DP * ELAPSED))
+		TILT_MS=$((BASE_TILT + DT * ELAPSED))
 		FOCUS_MS=$((BASE_FOCUS + DF * ELAPSED))
 		if [ "$MOVING" = "1" ] && [ "$NOW_MS" -lt "$END_MS" ]; then
 			LIVE_MOVING=1
@@ -192,6 +188,7 @@ emit_list() {
 	cur_mag=$(get_current_mag)
 	ptz_read_live_pos
 	ptz_read_limits
+	lim_sup_bool="false"; [ "$LIMITS_SUPPORTED" = "1" ] && lim_sup_bool="true"
 	pan_lim_bool="false"; [ "$PAN_LIMIT_ENABLED" = "1" ] && pan_lim_bool="true"
 	tilt_lim_bool="false"; [ "$TILT_LIMIT_ENABLED" = "1" ] && tilt_lim_bool="true"
 	hpan_lim_bool="false"; [ "$HARD_PAN_ENABLED" = "1" ] && hpan_lim_bool="true"
@@ -205,8 +202,8 @@ emit_list() {
 	[ -s "$BL_REF_FILE" ] && has_blref="true"
 	has_trref="false"
 	[ -s "$TR_REF_FILE" ] && has_trref="true"
-	printf '{"ok":true,"current_mag":%s,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"boot_home":%s,"has_map_bg":%s,"has_home_ref":%s,"refs":{"home":%s,"bl":%s,"tr":%s},"limits":{"pan_enabled":%s,"pan_min_ms":%s,"pan_max_ms":%s,"tilt_enabled":%s,"tilt_min_ms":%s,"tilt_max_ms":%s,"hard_pan_enabled":%s,"hard_pan_min_ms":%s,"hard_pan_max_ms":%s,"hard_tilt_enabled":%s,"hard_tilt_min_ms":%s,"hard_tilt_max_ms":%s}' \
-		"${cur_mag:-null}" "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$boot_home" "$has_bg" "$has_href" "$has_href" "$has_blref" "$has_trref" \
+	printf '{"ok":true,"current_mag":%s,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"boot_home":%s,"has_map_bg":%s,"refs":{"home":%s,"bl":%s,"tr":%s},"limits_supported":%s,"limits":{"pan_enabled":%s,"pan_min_ms":%s,"pan_max_ms":%s,"tilt_enabled":%s,"tilt_min_ms":%s,"tilt_max_ms":%s,"hard_pan_enabled":%s,"hard_pan_min_ms":%s,"hard_pan_max_ms":%s,"hard_tilt_enabled":%s,"hard_tilt_min_ms":%s,"hard_tilt_max_ms":%s}' \
+		"${cur_mag:-null}" "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$boot_home" "$has_bg" "$has_href" "$has_blref" "$has_trref" "$lim_sup_bool" \
 		"$pan_lim_bool" "$PAN_MIN_MS" "$PAN_MAX_MS" "$tilt_lim_bool" "$TILT_MIN_MS" "$TILT_MAX_MS" \
 		"$hpan_lim_bool" "$HARD_PAN_MIN_MS" "$HARD_PAN_MAX_MS" "$htilt_lim_bool" "$HARD_TILT_MIN_MS" "$HARD_TILT_MAX_MS"
 	[ "$failed" = "1" ] && printf ',"failed":true'
@@ -291,7 +288,6 @@ for param in $(echo "$RAW_QS" | tr '&' ' '); do
 		limit_mode=*) LIMIT_MODE=$(echo "${param#*=}" | tr -cd 'a-z_') ;;
 		limit_scope=*) LIMIT_SCOPE=$(echo "${param#*=}" | tr -cd 'a-z') ;;
 		ref=*) REF_KEY=$(echo "${param#*=}" | tr -cd 'a-z') ;;
-		speed=*) IN_SPEED=$(echo "${param#*=}" | tr -cd '0-9') ;;
 		pan_enabled=*) IN_PAN_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
 		pan_min_ms=*) IN_PAN_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
 		pan_max_ms=*) IN_PAN_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
@@ -469,6 +465,14 @@ EOF
 	zero)
 		need_ptz_lock
 		ptz_read_pos
+		ptz_read_limits
+		if [ "$LIMITS_SUPPORTED" = "1" ] && { [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ] || [ "$HARD_PAN_ENABLED" = "1" ] || [ "$HARD_TILT_ENABLED" = "1" ] || [ "$HARD_PAN_MIN_MS" -ne 0 ] || [ "$HARD_PAN_MAX_MS" -ne 0 ] || [ "$HARD_TILT_MIN_MS" -ne 0 ] || [ "$HARD_TILT_MAX_MS" -ne 0 ]; }; then
+			if ! ptz_write_limits "$PAN_LIMIT_ENABLED" $((PAN_MIN_MS - PAN_MS)) $((PAN_MAX_MS - PAN_MS)) "$TILT_LIMIT_ENABLED" $((TILT_MIN_MS - TILT_MS)) $((TILT_MAX_MS - TILT_MS)) \
+				"$HARD_PAN_ENABLED" $((HARD_PAN_MIN_MS - PAN_MS)) $((HARD_PAN_MAX_MS - PAN_MS)) "$HARD_TILT_ENABLED" $((HARD_TILT_MIN_MS - TILT_MS)) $((HARD_TILT_MAX_MS - TILT_MS)); then
+				echo '{"ok":false,"error":"Failed to shift limits to new Origin"}'
+				exit 0
+			fi
+		fi
 		if [ -f "$PRESETS_FILE" ] && { [ "$PAN_MS" -ne 0 ] || [ "$TILT_MS" -ne 0 ] || [ "$FOCUS_MS" -ne 0 ]; }; then
 			awk -F'|' -v OFS='|' -v dp="$PAN_MS" -v dt="$TILT_MS" -v df="$FOCUS_MS" '
 				/^[[:space:]]*$/ { next }
@@ -481,21 +485,14 @@ EOF
 			' "$PRESETS_FILE" > "${PRESETS_FILE}.tmp" && mv "${PRESETS_FILE}.tmp" "$PRESETS_FILE"
 		fi
 		ptz_write_pos 0 0 0 1
-		ptz_read_limits
-		if [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ] || [ "$HARD_PAN_ENABLED" = "1" ] || [ "$HARD_TILT_ENABLED" = "1" ] || [ "$HARD_PAN_MIN_MS" -ne 0 ] || [ "$HARD_PAN_MAX_MS" -ne 0 ] || [ "$HARD_TILT_MIN_MS" -ne 0 ] || [ "$HARD_TILT_MAX_MS" -ne 0 ]; then
-			if ! ptz_write_limits "$PAN_LIMIT_ENABLED" $((PAN_MIN_MS - PAN_MS)) $((PAN_MAX_MS - PAN_MS)) "$TILT_LIMIT_ENABLED" $((TILT_MIN_MS - TILT_MS)) $((TILT_MAX_MS - TILT_MS)) \
-				"$HARD_PAN_ENABLED" $((HARD_PAN_MIN_MS - PAN_MS)) $((HARD_PAN_MAX_MS - PAN_MS)) "$HARD_TILT_ENABLED" $((HARD_TILT_MIN_MS - TILT_MS)) $((HARD_TILT_MAX_MS - TILT_MS)); then
-				echo '{"ok":false,"error":"Failed to shift limits to new Origin"}'
-				exit 0
-			fi
-		fi
 		emit_list "Current camera direction set as new Origin (0, 0, 0); saved presets shifted to match"
 		;;
 
 	set_limits)
 		need_ptz_lock
-		ptz_read_pos
 		ptz_read_limits
+		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
+		ptz_read_pos
 		_old_hpmin="$HARD_PAN_MIN_MS"; _old_hpmax="$HARD_PAN_MAX_MS"
 		_old_htmin="$HARD_TILT_MIN_MS"; _old_htmax="$HARD_TILT_MAX_MS"
 		_old_pmin="$PAN_MIN_MS"; _old_pmax="$PAN_MAX_MS"
@@ -725,8 +722,9 @@ EOF
 
 	reanchor)
 		need_ptz_lock
-		ptz_read_pos
 		ptz_read_limits
+		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
+		ptz_read_pos
 		if [ "$LIMIT_SCOPE" = "soft" ]; then
 			_slabel="Soft"
 			_rpmin="$PAN_MIN_MS"; _rpmax="$PAN_MAX_MS"
@@ -805,8 +803,9 @@ EOF
 			fi
 		fi
 		trap 'rm -f /tmp/ptz_job.cancel 2>/dev/null || true; if [ "$(cat /tmp/ptz_job.lock/pid 2>/dev/null)" = "$$" ]; then rm -rf /tmp/ptz_job.lock 2>/dev/null || true; fi' EXIT
-		ptz_read_pos
 		ptz_read_limits
+		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
+		ptz_read_pos
 		_tp="$PAN_MS"
 		_tt="$TILT_MS"
 		_glabel=""
@@ -1103,7 +1102,7 @@ EOF
 				_mz=$(printf '%s' "$_mst" | sed -n 's/.*"zoom_magnification":[[:space:]]*\([0-9.]*\).*/\1/p')
 				if [ -n "$_mp" ] && [ -n "$_mt" ]; then
 					_mv=0; [ -n "$_mm" ] && [ "$_mm" -ne 0 ] 2>/dev/null && _mv=1
-					printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":0,"dt":0,"current_mag":%s}\n' \
+					printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":0,"dt":0,"live_source":"motorsd","current_mag":%s}\n' \
 						"$_mp" "$_mt" "${_mf:-0}" "$_mv" "${_mz:-null}"
 					exit 0
 				fi
@@ -1111,7 +1110,7 @@ EOF
 		fi
 		ptz_read_live_pos
 		cur_mag=$(get_current_mag)
-		printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":%s,"dt":%s,"current_mag":%s}\n' \
+		printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":%s,"dt":%s,"live_source":"file","current_mag":%s}\n' \
 			"$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$LIVE_MOVING" "$LIVE_DP" "$LIVE_DT" "${cur_mag:-null}"
 		;;
 

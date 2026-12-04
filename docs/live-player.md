@@ -376,6 +376,17 @@ wherever the head has gone since. Saving over an existing preset needs no
 confirmation, except for Home. Go and Save sit side by side with Delete beneath
 them, because three buttons in a row did not fit the pad's width.
 
+**Timed Presets & End-Stop Limits** (`preview-ptz-presets.js`, `ptz_presets.cgi`)
+drive heads that lack hardware preset memory (`ptzControl` = `motorsd` or
+`anjoy`). When `motorsd` is running (`/run/motorsd.sock`), the daemon owns the
+live `(pan_ms, tilt_ms, focus_ms)` position and Soft/Hard limit bounds: the CGI
+reads them via `status` and updates them via `set_position` / `set_limits` /
+`persist_position` rather than reading or writing `/tmp/ptz_pos.conf` or
+`/etc/motorsd/limits.conf` directly. Both Soft and Hard limits are software
+time-counted bounds enforced by `motorsd` (which drift if the head slips
+mechanically), so the **Limits** HUD is only offered when `motorsd` reports
+`limits_supported: true`.
+
 To render either pad without hardware: set the env vars, `touch`+`chmod +x` a
 fake binary for the stepped backends, then remove `/tmp/webui/sysinfo.txt`.
 
