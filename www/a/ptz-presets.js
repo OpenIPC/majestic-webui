@@ -96,6 +96,35 @@
 		return JSON.stringify({ ptz: { presets: out } });
 	}
 
+	// Calibration: a head with no position sensor knows where it is only by
+	// counting steps, the count drifts with every missed one, and driving into
+	// both mechanical stops is what puts it right (OpenIPC/majestic#414). It
+	// lives here, beside the presets, because that is what it serves: Home and
+	// every stored position are counts, and calibration is what makes the
+	// counts true again. The head ends it at Home.
+	//
+	// " calibrate=1" on the capability line: this head can be asked to.
+	// " calibrating=1": a calibration is running now, whoever started it --
+	// an operator, the head at start-up, or the head by itself after enough
+	// travel. Both whole words. view() is what the pad shows: the button
+	// wherever either is said, busy while the second one is.
+	const word = (caps, w) => typeof caps === 'string' &&
+		new RegExp('(^|\\s)' + w + '(\\s|$)').test(caps);
+	function calibrateView(caps) {
+		const running = word(caps, 'calibrating=1');
+		return { show: running || word(caps, 'calibrate=1'), running: running };
+	}
+	// The command, and what its reply means. The body decides, as for a move:
+	// "calibrating" is a head on its way to the stops, now or already;
+	// "unavailable" is a motor the camera is not driving; anything else, a
+	// bodyless 200 included, is a head that did not take it.
+	const CALIBRATE = '/ptz?move=calibrate';
+	function calibrateReply(body) {
+		const b = typeof body === 'string' ? body.trim() : '';
+		return b === 'calibrating' ? 'started' : b === 'unavailable' ? 'unavailable' : 'refused';
+	}
+
 	return { offered: offered, list: list, freeNumber: freeNumber, query: query,
-		cleanName: cleanName, renamed: renamed };
+		cleanName: cleanName, renamed: renamed,
+		calibrateView: calibrateView, calibrateReply: calibrateReply, CALIBRATE: CALIBRATE };
 });
