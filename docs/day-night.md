@@ -59,6 +59,20 @@ usually a configuration rather than a wire. What reaches beyond those files:
   pads the table names as something else (reset lines, USB enables, illuminators)
   rather than excluding them, because those rows are per *board* and a pad that
   is a coil on any board with the part is never demoted.
+- **A filter the motor chip moves is a driven filter.** On a camera whose
+  IR-cut coil sits behind a pan/tilt or lens chip (the Reolink E340), no pin is
+  configured and none should be: the camera hands the switch to the motor
+  driver, which says so with ` ircut=night` on `GET /ptz`'s capability line.
+  `diagnose()` treats that as an opening pin for every rule that asks whether
+  the filter is driven, so the "cannot move" finding stays away and the picture
+  checks still speak; the rules about what the pads do (one coil, the inverted
+  level, a parked pad) still ask the pins. `day`/`night` among the verbs are
+  not the token, because a Pelco lens carries them as aux commands to its MCU.
+  The line is three answers (`motorLine()`): what the camera said, `''` for a
+  camera with no motor driver, and `null` for one that could not be asked,
+  which holds the "cannot move" finding back rather than raising it. The
+  filter test pulses pads, so it is not offered on such a filter, and says why
+  (OpenIPC/majestic#405).
 - **Pads carry plain running integers** — the same number that goes into
   `nightMode.irCutPin1` and the same the wiki lists. The kernel's `bank_pin`
   spelling appears nowhere.

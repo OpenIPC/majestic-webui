@@ -72,6 +72,25 @@
 		return mode((nm || {}).irCut) === 'auto';
 	}
 
+	// A filter whose coil sits behind a motor chip rather than on two of the
+	// SoC's pads: the Reolink E340's pan/tilt chip drives its coil, and the
+	// camera moves it there at every day/night switch. No pin says so, so
+	// the pins alone accused that camera of a filter nothing moves, on every
+	// page that asks (OpenIPC/majestic#405). The motor driver says it instead,
+	// with " ircut=night" on its capability line (GET /ptz), a whole word.
+	//
+	// The line is three answers, kept apart: a string is what the camera
+	// said, '' is a camera that said it has no motor driver at all (404, or
+	// 503 with no driver loaded), and null is a camera that could not be
+	// asked. motorLine() turns a reply into one of them.
+	function motorDriven(caps) {
+		return typeof caps === 'string' && /(^|\s)ircut=night(\s|$)/.test(caps);
+	}
+	function motorLine(status, text) {
+		if (status >= 200 && status < 300) return typeof text === 'string' ? text : null;
+		return status === 404 || status === 503 ? '' : null;
+	}
+
 	// Agreement, and the direction is measured rather than assumed: with the
 	// filter in the day position majestic reports ircut_enabled 0 and the
 	// picture is correctly coloured; toggling to ircut_enabled 1 opens the
@@ -222,7 +241,12 @@
 	// `tested` is optional and is the remembered result of the IR-cut test,
 	// as {id, wiring, at}. The page reads it; the rule above is what decides
 	// whether it still means anything.
-	function diagnose(nm, sample, track, pic, tested) {
+	//
+	// `caps` is the motor driver's capability line as motorLine() reads it:
+	// a string, '' for a camera with no driver, or null for one that could
+	// not be asked. Left out, the pins alone decide, as they did before a
+	// motor chip could move the filter.
+	function diagnose(nm, sample, track, pic, tested, caps) {
 		nm = nm || {};
 		track = track || {};
 		const out = [];
@@ -232,7 +256,17 @@
 		// whatever else is configured. So a camera holding only the closing
 		// coil is exactly as unable to move the filter as one holding nothing,
 		// and gets the same finding with a different sentence.
-		const driveable = has(nm.irCutPin1);
+		const pinned = has(nm.irCutPin1);
+		// Or the motor chip moves it, as an opening pin would: at every
+		// switch of day and night. Every rule below that asks whether the
+		// filter is driven asks this; the ones about what the PADS do (one
+		// coil, the inverted level, a parked pad) still ask the pins.
+		const byMotor = !pinned && motorDriven(caps);
+		const driveable = pinned || byMotor;
+		// Could not ask is not "no motor": a camera whose capability line did
+		// not arrive is not accused of a filter nothing moves on that account.
+		// The finding comes once the line does, or the camera says it has none.
+		const motorUnknown = caps === null;
 		// One coil assigned is not half a configuration: majestic switches to
 		// single-pin mode and holds that one pad at a LEVEL — high for night,
 		// or low with "Single IRcut is inverted" on — instead of pulsing the
@@ -240,7 +274,7 @@
 		// through a driver, and a slow way to cook a coil on a board that has
 		// two. Nothing here can tell those boards apart, so this is stated
 		// rather than judged (#273).
-		const single = driveable && !has(nm.irCutPin2);
+		const single = pinned && !has(nm.irCutPin2);
 		// Whether day and night move the filter at all. Absent means they do:
 		// that is the default, and a key this page was not given is one it
 		// knows nothing about. Distinct from parked — the filter is still the
@@ -276,7 +310,9 @@
 		// read as off.
 		const ircutParked = mode(nm.irCut) === 'off';
 		if (ircutParked) {
-			if (driveable) {
+			// The pads, not the motor: this sentence is about pins kept while
+			// nothing pulses them, and parking is a setting of the pads.
+			if (pinned) {
 				out.push({
 					id: 'ircut-parked', level: 'info',
 					title: 'The IR-cut filter is switched off',
@@ -289,7 +325,7 @@
 					fix: 'nightMode',
 				});
 			}
-		} else if (!driveable) {
+		} else if (!driveable && !motorUnknown) {
 			out.push({
 				id: 'no-pins', level: 'danger',
 				title: 'Majestic cannot move the IR-cut filter',
@@ -322,7 +358,9 @@
 					'"IR-cut filter" to off and nothing here will ask again.',
 				fix: 'nightMode',
 			});
-		} else if (pictureOpen && !settledBy(nm, tested)) {
+		} else if (driveable && pictureOpen && !settledBy(nm, tested)) {
+			// Only a driven filter: with no pins and a capability line not
+			// yet heard, the sentence below would call the pins configured.
 			// Pins are set, so the configuration looks right and only the
 			// picture disagrees. That is a reason to MEASURE, not to accuse:
 			// the innocent readings are named, and the answer is one button
@@ -333,10 +371,20 @@
 				id: 'picture-open', level: 'warning',
 				title: 'The picture looks like an open IR-cut filter',
 				detail: 'Recent frames have the magenta cast of infrared reaching ' +
-					'the sensor while the camera is in day mode. The pins are ' +
-					'configured, so run the IR-cut test to see whether the filter ' +
-					'actually moves. A scene lit by an IR lamp, or by magenta ' +
-					'light, looks the same from here.',
+					'the sensor while the camera is in day mode. ' +
+					// The test pulses the SoC's pads, and a filter on the motor
+					// chip has none to pulse, so it is not offered there.
+					(byMotor
+						? 'The motor driver moves the filter' + (ircutFollows
+							? ' with day and night, so switching the camera to ' +
+								'night and back to day shows whether it actually ' +
+								'moves. '
+							: ', and "IR-cut filter" is not set to follow day ' +
+								'and night here. ')
+						: 'The pins are configured, so run the IR-cut test to see ' +
+							'whether the filter actually moves. ') +
+					'A scene lit by an IR lamp, or by magenta light, looks the ' +
+					'same from here.',
 				fix: 'nightMode',
 			});
 		}
@@ -373,7 +421,7 @@
 		// whether THIS camera is in the mode. Reported here, where it can, and
 		// it is where the reporter's own question gets its answer: the pad that
 		// drives a single-pad filter goes on the opening coil (#273).
-		if (on(nm.irCutSingleInvert) && driveable && !single) {
+		if (on(nm.irCutSingleInvert) && pinned && !single) {
 			out.push({
 				id: 'invert-inert', level: 'info',
 				title: '"Single IRcut is inverted" is doing nothing here',
@@ -1843,6 +1891,7 @@
 		diagnose: diagnose, tracker: tracker, monitorView: monitorView,
 		wiringKey: wiringKey, settledBy: settledBy, follows: follows,
 		mode: mode, unfittedOffer: unfittedOffer,
+		motorDriven: motorDriven, motorLine: motorLine,
 		projector: projector,
 		stats: stats, irLook: irLook, colourLook: colourLook,
 		look: look, lookAt: lookAt,
