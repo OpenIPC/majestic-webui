@@ -87,13 +87,16 @@ ptz_read_pos() {
 	PAN_MS=0
 	TILT_MS=0
 	FOCUS_MS=0
-	if _mst=$(ptz_motorsd_status) && [ -n "$_mst" ]; then
+	if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
+		_mst=$(ptz_motorsd_status) || return 1
+		[ -n "$_mst" ] || return 1
 		_mp=$(printf '%s' "$_mst" | sed -n 's/.*"pan_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
 		_mt=$(printf '%s' "$_mst" | sed -n 's/.*"tilt_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
 		_mf=$(printf '%s' "$_mst" | sed -n 's/.*"focus_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
-		[ -n "$_mp" ] && PAN_MS=$(ptz_sanitize_int "$_mp" 0)
-		[ -n "$_mt" ] && TILT_MS=$(ptz_sanitize_int "$_mt" 0)
-		[ -n "$_mf" ] && FOCUS_MS=$(ptz_sanitize_int "$_mf" 0)
+		[ -n "$_mp" ] && [ -n "$_mt" ] || return 1
+		PAN_MS=$(ptz_sanitize_int "$_mp" 0)
+		TILT_MS=$(ptz_sanitize_int "$_mt" 0)
+		FOCUS_MS=$(ptz_sanitize_int "${_mf:-0}" 0)
 		return 0
 	fi
 	if [ -f "$PTZ_POS_TMP" ]; then
@@ -152,6 +155,7 @@ ptz_sanitize_int() {
 
 ptz_read_limits() {
 	LIMITS_SUPPORTED=0
+	POS_TRUSTED=1
 	PAN_LIMIT_ENABLED=0
 	PAN_MIN_MS=0
 	PAN_MAX_MS=0
@@ -165,7 +169,11 @@ ptz_read_limits() {
 	HARD_TILT_MIN_MS=0
 	HARD_TILT_MAX_MS=0
 	if _mst=$(ptz_motorsd_status) && [ -n "$_mst" ]; then
-		LIMITS_SUPPORTED=1
+		case "$_mst" in *'"pos_trusted":false'*) POS_TRUSTED=0 ;; esac
+		case "$_mst" in
+			*'"limits":{'*) LIMITS_SUPPORTED=1 ;;
+			*) return 0 ;;
+		esac
 		case "$_mst" in *'"pan_enabled":true'*) PAN_LIMIT_ENABLED=1 ;; esac
 		case "$_mst" in *'"tilt_enabled":true'*) TILT_LIMIT_ENABLED=1 ;; esac
 		case "$_mst" in *'"hard_pan_enabled":true'*) HARD_PAN_ENABLED=1 ;; esac

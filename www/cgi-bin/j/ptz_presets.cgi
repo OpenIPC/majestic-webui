@@ -189,6 +189,7 @@ emit_list() {
 	ptz_read_live_pos
 	ptz_read_limits
 	lim_sup_bool="false"; [ "$LIMITS_SUPPORTED" = "1" ] && lim_sup_bool="true"
+	pos_tr_bool="true"; [ "$POS_TRUSTED" = "0" ] && pos_tr_bool="false"
 	pan_lim_bool="false"; [ "$PAN_LIMIT_ENABLED" = "1" ] && pan_lim_bool="true"
 	tilt_lim_bool="false"; [ "$TILT_LIMIT_ENABLED" = "1" ] && tilt_lim_bool="true"
 	hpan_lim_bool="false"; [ "$HARD_PAN_ENABLED" = "1" ] && hpan_lim_bool="true"
@@ -202,8 +203,8 @@ emit_list() {
 	[ -s "$BL_REF_FILE" ] && has_blref="true"
 	has_trref="false"
 	[ -s "$TR_REF_FILE" ] && has_trref="true"
-	printf '{"ok":true,"current_mag":%s,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"boot_home":%s,"has_map_bg":%s,"refs":{"home":%s,"bl":%s,"tr":%s},"limits_supported":%s,"limits":{"pan_enabled":%s,"pan_min_ms":%s,"pan_max_ms":%s,"tilt_enabled":%s,"tilt_min_ms":%s,"tilt_max_ms":%s,"hard_pan_enabled":%s,"hard_pan_min_ms":%s,"hard_pan_max_ms":%s,"hard_tilt_enabled":%s,"hard_tilt_min_ms":%s,"hard_tilt_max_ms":%s}' \
-		"${cur_mag:-null}" "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$boot_home" "$has_bg" "$has_href" "$has_blref" "$has_trref" "$lim_sup_bool" \
+	printf '{"ok":true,"current_mag":%s,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"boot_home":%s,"has_map_bg":%s,"refs":{"home":%s,"bl":%s,"tr":%s},"limits_supported":%s,"pos_trusted":%s,"limits":{"pan_enabled":%s,"pan_min_ms":%s,"pan_max_ms":%s,"tilt_enabled":%s,"tilt_min_ms":%s,"tilt_max_ms":%s,"hard_pan_enabled":%s,"hard_pan_min_ms":%s,"hard_pan_max_ms":%s,"hard_tilt_enabled":%s,"hard_tilt_min_ms":%s,"hard_tilt_max_ms":%s}' \
+		"${cur_mag:-null}" "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$boot_home" "$has_bg" "$has_href" "$has_blref" "$has_trref" "$lim_sup_bool" "$pos_tr_bool" \
 		"$pan_lim_bool" "$PAN_MIN_MS" "$PAN_MAX_MS" "$tilt_lim_bool" "$TILT_MIN_MS" "$TILT_MAX_MS" \
 		"$hpan_lim_bool" "$HARD_PAN_MIN_MS" "$HARD_PAN_MAX_MS" "$htilt_lim_bool" "$HARD_TILT_MIN_MS" "$HARD_TILT_MAX_MS"
 	[ "$failed" = "1" ] && printf ',"failed":true'
@@ -464,14 +465,22 @@ EOF
 
 	zero)
 		need_ptz_lock
-		ptz_read_pos
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		ptz_read_limits
+		_shifted_lim=0
 		if [ "$LIMITS_SUPPORTED" = "1" ] && { [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ] || [ "$HARD_PAN_ENABLED" = "1" ] || [ "$HARD_TILT_ENABLED" = "1" ] || [ "$HARD_PAN_MIN_MS" -ne 0 ] || [ "$HARD_PAN_MAX_MS" -ne 0 ] || [ "$HARD_TILT_MIN_MS" -ne 0 ] || [ "$HARD_TILT_MAX_MS" -ne 0 ]; }; then
 			if ! ptz_write_limits "$PAN_LIMIT_ENABLED" $((PAN_MIN_MS - PAN_MS)) $((PAN_MAX_MS - PAN_MS)) "$TILT_LIMIT_ENABLED" $((TILT_MIN_MS - TILT_MS)) $((TILT_MAX_MS - TILT_MS)) \
 				"$HARD_PAN_ENABLED" $((HARD_PAN_MIN_MS - PAN_MS)) $((HARD_PAN_MAX_MS - PAN_MS)) "$HARD_TILT_ENABLED" $((HARD_TILT_MIN_MS - TILT_MS)) $((HARD_TILT_MAX_MS - TILT_MS)); then
 				echo '{"ok":false,"error":"Failed to shift limits to new Origin"}'
 				exit 0
 			fi
+			_shifted_lim=1
+		fi
+		if ! ptz_write_pos 0 0 0 1; then
+			[ "$_shifted_lim" = "1" ] && ptz_write_limits "$PAN_LIMIT_ENABLED" "$PAN_MIN_MS" "$PAN_MAX_MS" "$TILT_LIMIT_ENABLED" "$TILT_MIN_MS" "$TILT_MAX_MS" \
+				"$HARD_PAN_ENABLED" "$HARD_PAN_MIN_MS" "$HARD_PAN_MAX_MS" "$HARD_TILT_ENABLED" "$HARD_TILT_MIN_MS" "$HARD_TILT_MAX_MS" >/dev/null 2>&1 || true
+			echo '{"ok":false,"error":"Failed to re-anchor position"}'
+			exit 0
 		fi
 		if [ -f "$PRESETS_FILE" ] && { [ "$PAN_MS" -ne 0 ] || [ "$TILT_MS" -ne 0 ] || [ "$FOCUS_MS" -ne 0 ]; }; then
 			awk -F'|' -v OFS='|' -v dp="$PAN_MS" -v dt="$TILT_MS" -v df="$FOCUS_MS" '
@@ -484,7 +493,6 @@ EOF
 				}
 			' "$PRESETS_FILE" > "${PRESETS_FILE}.tmp" && mv "${PRESETS_FILE}.tmp" "$PRESETS_FILE"
 		fi
-		ptz_write_pos 0 0 0 1
 		emit_list "Current camera direction set as new Origin (0, 0, 0); saved presets shifted to match"
 		;;
 
@@ -492,7 +500,8 @@ EOF
 		need_ptz_lock
 		ptz_read_limits
 		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
-		ptz_read_pos
+		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; } || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		_old_hpmin="$HARD_PAN_MIN_MS"; _old_hpmax="$HARD_PAN_MAX_MS"
 		_old_htmin="$HARD_TILT_MIN_MS"; _old_htmax="$HARD_TILT_MAX_MS"
 		_old_pmin="$PAN_MIN_MS"; _old_pmax="$PAN_MAX_MS"
@@ -724,7 +733,8 @@ EOF
 		need_ptz_lock
 		ptz_read_limits
 		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
-		ptz_read_pos
+		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; } || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		if [ "$LIMIT_SCOPE" = "soft" ]; then
 			_slabel="Soft"
 			_rpmin="$PAN_MIN_MS"; _rpmax="$PAN_MAX_MS"
@@ -805,7 +815,8 @@ EOF
 		trap 'rm -f /tmp/ptz_job.cancel 2>/dev/null || true; if [ "$(cat /tmp/ptz_job.lock/pid 2>/dev/null)" = "$$" ]; then rm -rf /tmp/ptz_job.lock 2>/dev/null || true; fi' EXIT
 		ptz_read_limits
 		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
-		ptz_read_pos
+		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		_tp="$PAN_MS"
 		_tt="$TILT_MS"
 		_glabel=""

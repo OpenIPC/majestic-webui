@@ -2,8 +2,8 @@
  * Named PTZ & Focus Presets Modal for Live Preview
  * Attaches to #mj-ptz-fn (1 column alongside Scenes) and saves/recalls
  * named positions (e.g. "Gate", "Fence", "Lamp", "Window") with persistent
- * Pan/Tilt coordinates (owned by motorsd via status/set_position, with
- * /etc/ptz_pos.conf fallback on legacy drivers) + optical zoom + autofocus.
+ * Pan/Tilt coordinates (owned by motorsd via status/set_position, or
+ * /etc/ptz_pos.conf when motorsd is not running) + optical zoom + autofocus.
  */
 (function () {
 	const fn = typeof $ === 'function' ? $('#mj-ptz-fn') : document.getElementById('mj-ptz-fn');
@@ -435,6 +435,7 @@
 	let hasMapBg = false;
 	let mapBgVer = Date.now();
 	let limitsSupported = true;
+	let posTrusted = true;
 	let refFlags = { home: false, bl: false, tr: false };
 	let activeRefKey = 'bl';
 	let homeRefVer = Date.now();
@@ -1053,6 +1054,9 @@
 			if (limBtn) limBtn.hidden = !limitsSupported;
 			if (!limitsSupported && !limHud.hidden) setLimHudOpen(false);
 		}
+		if (typeof d.pos_trusted === 'boolean') {
+			posTrusted = d.pos_trusted;
+		}
 		if (d.refs && typeof d.refs === 'object') {
 			refFlags = { home: !!d.refs.home, bl: !!d.refs.bl, tr: !!d.refs.tr };
 		}
@@ -1067,7 +1071,10 @@
 		if (!modal.hidden || !popMap.hidden) renderList(d.message);
 		else if (!limHud.hidden) renderLimits();
 		const lhMsg = limHud.querySelector('[data-lh="msg"]');
-		if (lhMsg && d.message) lhMsg.textContent = d.message;
+		if (lhMsg) {
+			if (!posTrusted) lhMsg.textContent = 'Position unknown since a preset/raw move; Sync or Set Origin to re-anchor.';
+			else if (d.message) lhMsg.textContent = d.message;
+		}
 		const pmStatus = popMap.querySelector('[data-pm="status"]');
 		if (pmStatus && d.message) pmStatus.textContent = '· ' + d.message;
 	}
@@ -1650,6 +1657,10 @@
 				return;
 			}
 			if (limAction === 'go') {
+				if (!posTrusted) {
+					showMessage('Position unknown since a preset/raw move; Sync or Set Origin to re-anchor.');
+					return;
+				}
 				if (busy) return;
 				busy = true;
 				++gotoGen;
