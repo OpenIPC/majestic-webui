@@ -325,6 +325,10 @@ if [ "$pagename" != "crashlog" ] && [ -d /etc/crash ] && crash_banner; then %>
 					     warning, which appears when it is actually wrong. -->
 					<div><time id="time-local"></time><span id="clock-drift" role="status" aria-live="polite"></span></div>
 					<div class="text-secondary" id="soc-temp"></div>
+					<!-- The battery, on a camera that has one: main.js fills it
+					     from the battery_* gauges and leaves it hidden on any
+					     other (#777). -->
+					<div class="text-secondary" id="battery-state" hidden></div>
 				</div>
 			</div>
 <% fi %>

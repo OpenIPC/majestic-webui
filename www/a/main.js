@@ -579,6 +579,54 @@ function mjLteState(v, info) {
 	return [on + ' · data on usb0', 'text-success'];
 }
 
+// The battery, from the three gauges majestic publishes on a camera that has
+// one (OpenIPC/majestic#421): battery_capacity_percent, battery_voltage_mv,
+// battery_charging, each only while it is known. None of them is a camera
+// with no battery, and the strip shows nothing. A charger that holds the ADC
+// line up leaves the percent unknown, so charging is said without one -- a
+// percentage read off the charger's voltage would be a confident wrong
+// number. The voltage is the gauge's (on an ADC board, the divided pin, not
+// the cell), so it is the tooltip and never the headline.
+// Returns null, or [text, tone, tooltip, percent-or-null, charging]; tone is
+// '', 'low' (20 % and under) or 'critical' (10 % and under).
+const MJ_BATTERY_LOW = 20, MJ_BATTERY_CRITICAL = 10;
+function mjBatteryState(v) {
+	const has = k => (k in v) && isFinite(v[k]);
+	if (!has('battery_capacity_percent') && !has('battery_voltage_mv') &&
+		!has('battery_charging')) return null;
+	const pct = has('battery_capacity_percent')
+		? Math.max(0, Math.min(100, Math.round(v.battery_capacity_percent))) : null;
+	const charging = has('battery_charging') && v.battery_charging > 0;
+	const mv = has('battery_voltage_mv') ? Math.round(v.battery_voltage_mv) : null;
+	let text, tip;
+	if (charging) {
+		text = pct != null ? 'Charging ' + pct + '%' : 'Charging';
+		tip = pct != null ? 'On the charger, ' + pct + '%' : 'On the charger';
+	} else if (pct != null) {
+		text = pct + '%';
+		tip = 'Battery ' + pct + '%';
+	} else {
+		text = 'Battery';
+		tip = 'Battery level unknown';
+	}
+	if (mv != null) tip += ' (' + mv + ' mV)';
+	const tone = charging || pct == null ? ''
+		: pct <= MJ_BATTERY_CRITICAL ? 'critical' : pct <= MJ_BATTERY_LOW ? 'low' : '';
+	return [text, tone, tip, pct, charging];
+}
+
+// A battery outline filled to the level, or a bolt while charging. Drawn
+// from numbers only, so it can go in as markup.
+function mjBatteryIcon(pct, charging) {
+	const w = pct == null ? 0 : Math.round(10 * pct / 100);
+	return '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="11" viewBox="0 0 18 11" aria-hidden="true">' +
+		'<rect x="0.5" y="0.5" width="14" height="10" rx="2" fill="none" stroke="currentColor"/>' +
+		'<rect x="15.5" y="3.5" width="2" height="4" rx="1" fill="currentColor"/>' +
+		(charging ? '<path d="M8 1.5 4.5 6h3L6.5 9.5 10.5 5h-3z" fill="currentColor"/>'
+			: '<rect x="2.5" y="2.5" width="' + w + '" height="6" rx="1" fill="currentColor"/>') +
+		'</svg>';
+}
+
 function uptimeStr(s) {
 	s = Math.max(0, s | 0);
 	const d = (s / 86400) | 0, h = ((s % 86400) / 3600) | 0, m = ((s % 3600) / 60) | 0;
@@ -679,6 +727,29 @@ function renderTopbar(s) {
 
 	if (s.memPct != null && $('#pb-memory'))
 		setProgressBar('#pb-memory', Math.round(s.memPct), 'Memory Usage');
+
+	// Written only when it changes, like the drift: re-setting the same
+	// markup every two seconds would restart nothing visible but would churn
+	// the node for anything reading it.
+	const bat = $('#battery-state');
+	if (bat) {
+		const b = s.battery;
+		const key = b ? b.join('|') : '';
+		if (bat.dataset.key !== key) {
+			bat.dataset.key = key;
+			bat.hidden = !b;
+			if (b) {
+				bat.innerHTML = mjBatteryIcon(b[3], b[4]) +
+					'<span class="ms-1"></span>';
+				bat.lastChild.textContent = b[0];
+				bat.title = b[2];
+				bat.setAttribute('aria-label', b[2]);
+				// The tone replaces text-secondary rather than joining it:
+				// that utility is !important and would win.
+				bat.className = b[1] ? 'bat-' + b[1] : 'text-secondary';
+			}
+		}
+	}
 }
 
 function heartbeat() {
@@ -788,6 +859,9 @@ function heartbeat() {
 					saturation: ('image_tune_saturation' in v)
 						? v.image_tune_saturation : null,
 				},
+				// null when the camera has no battery (no battery_* gauge):
+				// mjBatteryState() above.
+				battery: mjBatteryState(v),
 				rx: m.rx, tx: m.tx, m,
 				// Consumers do their own counter deltas (net, venc bytes, md rects)
 				// against this snapshot; CPU% is computed here because its state
@@ -800,6 +874,14 @@ function heartbeat() {
 		})
 		.catch(() => {
 			mjFails++;
+			// A reading this page can no longer refresh is not one it should
+			// go on showing: after two failed polls in a row the battery line
+			// goes, and the next good sample brings it back.
+			const bat = $('#battery-state');
+			if (bat && mjFails >= 2 && !bat.hidden) {
+				bat.hidden = true;
+				bat.dataset.key = '';
+			}
 			mjMetricsPublish({ ok: false, fails: mjFails });
 		})
 		.finally(() => {
