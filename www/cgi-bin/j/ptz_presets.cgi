@@ -394,7 +394,7 @@ case "$ACT" in
 				[0-9]*) CUR_MAG="$IN_MAG" ;;
 			esac
 		fi
-		ptz_read_pos
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		SAVE_PAN="$PAN_MS"
 		SAVE_TILT="$TILT_MS"
 		SAVE_FOCUS="$FOCUS_MS"
@@ -483,7 +483,7 @@ EOF
 			exit 0
 		fi
 		if [ -f "$PRESETS_FILE" ] && { [ "$PAN_MS" -ne 0 ] || [ "$TILT_MS" -ne 0 ] || [ "$FOCUS_MS" -ne 0 ]; }; then
-			awk -F'|' -v OFS='|' -v dp="$PAN_MS" -v dt="$TILT_MS" -v df="$FOCUS_MS" '
+			if ! awk -F'|' -v OFS='|' -v dp="$PAN_MS" -v dt="$TILT_MS" -v df="$FOCUS_MS" '
 				/^[[:space:]]*$/ { next }
 				{
 					$6 = ($6 + 0) - dp
@@ -491,7 +491,11 @@ EOF
 					if ($8 != "" && $8 != "null") $8 = ($8 + 0) - df
 					print $0
 				}
-			' "$PRESETS_FILE" > "${PRESETS_FILE}.tmp" && mv "${PRESETS_FILE}.tmp" "$PRESETS_FILE"
+			' "$PRESETS_FILE" > "${PRESETS_FILE}.tmp" || ! mv "${PRESETS_FILE}.tmp" "$PRESETS_FILE"; then
+				rm -f "${PRESETS_FILE}.tmp" 2>/dev/null || true
+				echo '{"ok":false,"error":"Origin updated, but failed to shift saved presets"}'
+				exit 0
+			fi
 		fi
 		emit_list "Current camera direction set as new Origin (0, 0, 0); saved presets shifted to match"
 		;;
@@ -501,7 +505,7 @@ EOF
 		ptz_read_limits
 		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
 		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
-		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; } || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		_old_hpmin="$HARD_PAN_MIN_MS"; _old_hpmax="$HARD_PAN_MAX_MS"
 		_old_htmin="$HARD_TILT_MIN_MS"; _old_htmax="$HARD_TILT_MAX_MS"
 		_old_pmin="$PAN_MIN_MS"; _old_pmax="$PAN_MAX_MS"
@@ -733,8 +737,7 @@ EOF
 		need_ptz_lock
 		ptz_read_limits
 		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
-		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
-		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; } || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		if [ "$LIMIT_SCOPE" = "soft" ]; then
 			_slabel="Soft"
 			_rpmin="$PAN_MIN_MS"; _rpmax="$PAN_MAX_MS"
@@ -1015,7 +1018,9 @@ EOF
 			case "$ppan" in ''|*[!0-9-]*) ppan=0 ;; esac
 			case "$ptilt" in ''|*[!0-9-]*) ptilt=0 ;; esac
 			case "$pfocus" in ''|*[!0-9-]*) pfocus="" ;; esac
-			ptz_read_pos
+			ptz_read_limits
+			[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+			ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 			DPAN=$((ppan - PAN_MS))
 			DTILT=$((ptilt - TILT_MS))
 			DFOCUS=""
