@@ -7160,6 +7160,29 @@ body.mj-fill main.mj-fullbleed > :not(.mj-player) {
 	color: #b02a37;   /* 6.0:1 on #f4f5f9 */
 }
 
+/* The battery line (#777). Low and critical take their own
+   colours for the same reason the drift does: Bootstrap's warning and danger
+   fail contrast on one theme or the other. */
+#battery-state svg {
+	vertical-align: -1px;
+}
+
+#battery-state.bat-low {
+	color: #ffda6a;   /* 13.3:1 on #14161c */
+}
+
+[data-bs-theme=light] #battery-state.bat-low {
+	color: #8a5a00;   /* 5.4:1 on #f4f5f9 */
+}
+
+#battery-state.bat-critical {
+	color: #ea868f;   /* 7.2:1 on #14161c */
+}
+
+[data-bs-theme=light] #battery-state.bat-critical {
+	color: #b02a37;   /* 6.0:1 on #f4f5f9 */
+}
+
 /* Links never wrap. With a peer camera on the link the expanded row is tight
    between the breakpoint and about 1300px, and letting "Sign out" break onto a
    second line does not make the bar narrower — it makes it taller, which is the
