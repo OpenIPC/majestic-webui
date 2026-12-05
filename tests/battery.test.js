@@ -42,6 +42,7 @@ group('on the charger, the percent unknown: no number is made up', () => {
 	check('it is not coloured low', s[1] === '');
 	check('the voltage is the tooltip', s[2] === 'On the charger (1878 mV)');
 	check('no level for the icon', s[3] === null);
+	check('and the icon is told it is charging', s[4] === true);
 });
 
 group('on the charger with a percent (a power_supply battery)', () => {
@@ -67,6 +68,9 @@ group('on the battery', () => {
 	const nopct = B.state({ battery_voltage_mv: 1500, battery_charging: 0 });
 	check('a level majestic cannot work out says Battery, not 0%',
 		nopct[0] === 'Battery' && nopct[1] === '' && nopct[3] === null);
+	check('on the battery is not charging', s[4] === false);
+	const odd = B.state({ battery_capacity_percent: 50, battery_charging: Infinity });
+	check('an unreadable charging gauge is not charging', odd[4] === false && odd[0] === '50%');
 });
 
 group('the icon', () => {

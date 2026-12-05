@@ -587,8 +587,8 @@ function mjLteState(v, info) {
 // percentage read off the charger's voltage would be a confident wrong
 // number. The voltage is the gauge's (on an ADC board, the divided pin, not
 // the cell), so it is the tooltip and never the headline.
-// Returns null, or [text, tone, tooltip, percent-or-null]; tone is '', 'low'
-// (20 % and under) or 'critical' (10 % and under).
+// Returns null, or [text, tone, tooltip, percent-or-null, charging]; tone is
+// '', 'low' (20 % and under) or 'critical' (10 % and under).
 const MJ_BATTERY_LOW = 20, MJ_BATTERY_CRITICAL = 10;
 function mjBatteryState(v) {
 	const has = k => (k in v) && isFinite(v[k]);
@@ -612,7 +612,7 @@ function mjBatteryState(v) {
 	if (mv != null) tip += ' (' + mv + ' mV)';
 	const tone = charging || pct == null ? ''
 		: pct <= MJ_BATTERY_CRITICAL ? 'critical' : pct <= MJ_BATTERY_LOW ? 'low' : '';
-	return [text, tone, tip, pct];
+	return [text, tone, tip, pct, charging];
 }
 
 // A battery outline filled to the level, or a bolt while charging. Drawn
@@ -734,12 +734,12 @@ function renderTopbar(s) {
 	const bat = $('#battery-state');
 	if (bat) {
 		const b = s.battery;
-		const key = b ? b.join('|') + (s.batteryCharging ? '+' : '') : '';
+		const key = b ? b.join('|') : '';
 		if (bat.dataset.key !== key) {
 			bat.dataset.key = key;
 			bat.hidden = !b;
 			if (b) {
-				bat.innerHTML = mjBatteryIcon(b[3], s.batteryCharging) +
+				bat.innerHTML = mjBatteryIcon(b[3], b[4]) +
 					'<span class="ms-1"></span>';
 				bat.lastChild.textContent = b[0];
 				bat.title = b[2];
@@ -862,7 +862,6 @@ function heartbeat() {
 				// null when the camera has no battery (no battery_* gauge):
 				// mjBatteryState() above.
 				battery: mjBatteryState(v),
-				batteryCharging: ('battery_charging' in v) && v.battery_charging > 0,
 				rx: m.rx, tx: m.tx, m,
 				// Consumers do their own counter deltas (net, venc bytes, md rects)
 				// against this snapshot; CPU% is computed here because its state
@@ -875,6 +874,14 @@ function heartbeat() {
 		})
 		.catch(() => {
 			mjFails++;
+			// A reading this page can no longer refresh is not one it should
+			// go on showing: after two failed polls in a row the battery line
+			// goes, and the next good sample brings it back.
+			const bat = $('#battery-state');
+			if (bat && mjFails >= 2 && !bat.hidden) {
+				bat.hidden = true;
+				bat.dataset.key = '';
+			}
 			mjMetricsPublish({ ok: false, fails: mjFails });
 		})
 		.finally(() => {
