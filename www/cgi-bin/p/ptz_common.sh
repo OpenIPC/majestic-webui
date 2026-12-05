@@ -3,6 +3,7 @@
 
 PTZ_POS_TMP="/tmp/ptz_pos.conf"
 PTZ_POS_ETC="/etc/ptz_pos.conf"
+MOTORSD_SOCK="${MOTORSD_SOCK:-/run/motorsd.sock}"
 AF_PEAKS_JSON="/tmp/af_peaks.json"
 AF_PEAKS_TRACK="/tmp/af_peaks_track"
 
@@ -77,25 +78,43 @@ Cross-site PTZ refused."
 	fi
 }
 
+ptz_motorsd_status() {
+	[ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ] || return 1
+	/usr/bin/motorsctl --socket "$MOTORSD_SOCK" '{"version":1,"id":"st","op":"status"}' 2>/dev/null
+}
+
 ptz_read_pos() {
 	PAN_MS=0
 	TILT_MS=0
 	FOCUS_MS=0
+	if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
+		_mst=$(ptz_motorsd_status) || return 1
+		[ -n "$_mst" ] || return 1
+		_mp=$(printf '%s' "$_mst" | sed -n 's/.*"pan_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
+		_mt=$(printf '%s' "$_mst" | sed -n 's/.*"tilt_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
+		_mf=$(printf '%s' "$_mst" | sed -n 's/.*"focus_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
+		[ -n "$_mp" ] && [ -n "$_mt" ] || return 1
+		PAN_MS=$(ptz_sanitize_int "$_mp" 0)
+		TILT_MS=$(ptz_sanitize_int "$_mt" 0)
+		FOCUS_MS=$(ptz_sanitize_int "${_mf:-0}" 0)
+		return 0
+	fi
 	if [ -f "$PTZ_POS_TMP" ]; then
 		. "$PTZ_POS_TMP" 2>/dev/null
 	elif [ -f "$PTZ_POS_ETC" ]; then
 		. "$PTZ_POS_ETC" 2>/dev/null
 	fi
-	case "$PAN_MS" in ''|*[!0-9-]*) PAN_MS=0 ;; esac
-	case "$TILT_MS" in ''|*[!0-9-]*) TILT_MS=0 ;; esac
-	case "$FOCUS_MS" in ''|*[!0-9-]*) FOCUS_MS=0 ;; esac
+	PAN_MS=$(ptz_sanitize_int "$PAN_MS" 0)
+	TILT_MS=$(ptz_sanitize_int "$TILT_MS" 0)
+	FOCUS_MS=$(ptz_sanitize_int "$FOCUS_MS" 0)
 }
 
-# Copy the RAM position to /etc/ptz_pos.conf, which is flash, if it differs.
-# It reads the RAM file and never writes it: a `track` landing meanwhile
-# must not be overwritten by an older snapshot. Non-zero when the copy could
-# not be written, so a caller can say so instead of claiming it saved.
+# Persist position to flash: via motorsd when running, else copy RAM to /etc/ptz_pos.conf.
 ptz_persist_pos() {
+	if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
+		/usr/bin/motorsctl --socket "$MOTORSD_SOCK" '{"version":1,"id":"pp","op":"persist_position"}' >/dev/null 2>&1
+		return $?
+	fi
 	[ -f "$PTZ_POS_TMP" ] || return 0
 	_content=$(cat "$PTZ_POS_TMP" 2>/dev/null)
 	_cur=""
@@ -108,14 +127,113 @@ ptz_persist_pos() {
 	return 1
 }
 
-# Write current position to /tmp/ptz_pos.conf (RAM), and when $4 = 1,
-# persist to /etc/ptz_pos.conf only if values changed (spares flash writes).
+ptz_motorsd_set_pos() {
+	_p="${1:-0}"
+	_t="${2:-0}"
+	_f="${3:-0}"
+	_per="${4:-0}"
+	_pb="false"; [ "$_per" = "1" ] && _pb="true"
+	if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
+		/usr/bin/motorsctl --socket "$MOTORSD_SOCK" \
+			"{\"version\":1,\"id\":\"sp\",\"op\":\"set_position\",\"pan_ms\":${_p},\"tilt_ms\":${_t},\"focus_ms\":${_f},\"persist\":${_pb}}" >/dev/null 2>&1
+		return $?
+	fi
+	return 1
+}
+
+ptz_sanitize_int() {
+	case "$1" in
+		-[0-9]*|[0-9]*)
+			case "${1#-}" in
+				*[!0-9]*) printf '%s' "${2:-0}" ;;
+				*) printf '%s' "$1" ;;
+			esac
+			;;
+		*) printf '%s' "${2:-0}" ;;
+	esac
+}
+
+ptz_read_limits() {
+	LIMITS_SUPPORTED=0
+	POS_TRUSTED=1
+	PAN_LIMIT_ENABLED=0
+	PAN_MIN_MS=0
+	PAN_MAX_MS=0
+	TILT_LIMIT_ENABLED=0
+	TILT_MIN_MS=0
+	TILT_MAX_MS=0
+	HARD_PAN_ENABLED=0
+	HARD_PAN_MIN_MS=0
+	HARD_PAN_MAX_MS=0
+	HARD_TILT_ENABLED=0
+	HARD_TILT_MIN_MS=0
+	HARD_TILT_MAX_MS=0
+	if _mst=$(ptz_motorsd_status) && [ -n "$_mst" ]; then
+		case "$_mst" in *'"pos_trusted":false'*) POS_TRUSTED=0 ;; esac
+		case "$_mst" in
+			*'"limits":{'*) LIMITS_SUPPORTED=1 ;;
+			*) return 0 ;;
+		esac
+		case "$_mst" in *'"pan_enabled":true'*) PAN_LIMIT_ENABLED=1 ;; esac
+		case "$_mst" in *'"tilt_enabled":true'*) TILT_LIMIT_ENABLED=1 ;; esac
+		case "$_mst" in *'"hard_pan_enabled":true'*) HARD_PAN_ENABLED=1 ;; esac
+		case "$_mst" in *'"hard_tilt_enabled":true'*) HARD_TILT_ENABLED=1 ;; esac
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"pan_min_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && PAN_MIN_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"pan_max_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && PAN_MAX_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"tilt_min_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && TILT_MIN_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"tilt_max_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && TILT_MAX_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"hard_pan_min_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && HARD_PAN_MIN_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"hard_pan_max_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && HARD_PAN_MAX_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"hard_tilt_min_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && HARD_TILT_MIN_MS=$(ptz_sanitize_int "$_v" 0)
+		_v=$(printf '%s' "$_mst" | sed -n 's/.*"hard_tilt_max_ms":[[:space:]]*\([-0-9]*\).*/\1/p'); [ -n "$_v" ] && HARD_TILT_MAX_MS=$(ptz_sanitize_int "$_v" 0)
+	fi
+}
+
+ptz_write_limits() {
+	[ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ] || return 1
+	_pe="${1:-0}"
+	_pmin="${2:-0}"
+	_pmax="${3:-0}"
+	_te="${4:-0}"
+	_tmin="${5:-0}"
+	_tmax="${6:-0}"
+	_hpe="${7:-$HARD_PAN_ENABLED}"
+	_hpmin="${8:-$HARD_PAN_MIN_MS}"
+	_hpmax="${9:-$HARD_PAN_MAX_MS}"
+	_hte="${10:-$HARD_TILT_ENABLED}"
+	_htmin="${11:-$HARD_TILT_MIN_MS}"
+	_htmax="${12:-$HARD_TILT_MAX_MS}"
+	[ "$_pe" = "1" ] || _pe=0
+	[ "$_te" = "1" ] || _te=0
+	[ "$_hpe" = "1" ] || _hpe=0
+	[ "$_hte" = "1" ] || _hte=0
+	_pmin=$(ptz_sanitize_int "$_pmin" 0)
+	_pmax=$(ptz_sanitize_int "$_pmax" 0)
+	_tmin=$(ptz_sanitize_int "$_tmin" 0)
+	_tmax=$(ptz_sanitize_int "$_tmax" 0)
+	_hpmin=$(ptz_sanitize_int "$_hpmin" 0)
+	_hpmax=$(ptz_sanitize_int "$_hpmax" 0)
+	_htmin=$(ptz_sanitize_int "$_htmin" 0)
+	_htmax=$(ptz_sanitize_int "$_htmax" 0)
+	_pb="false"; [ "$_pe" = "1" ] && _pb="true"
+	_tb="false"; [ "$_te" = "1" ] && _tb="true"
+	_hpb="false"; [ "$_hpe" = "1" ] && _hpb="true"
+	_htb="false"; [ "$_hte" = "1" ] && _htb="true"
+	/usr/bin/motorsctl --socket "$MOTORSD_SOCK" \
+		"{\"version\":1,\"id\":\"sl\",\"op\":\"set_limits\",\"pan_enabled\":${_pb},\"pan_min_ms\":${_pmin},\"pan_max_ms\":${_pmax},\"tilt_enabled\":${_tb},\"tilt_min_ms\":${_tmin},\"tilt_max_ms\":${_tmax},\"hard_pan_enabled\":${_hpb},\"hard_pan_min_ms\":${_hpmin},\"hard_pan_max_ms\":${_hpmax},\"hard_tilt_enabled\":${_htb},\"hard_tilt_min_ms\":${_htmin},\"hard_tilt_max_ms\":${_htmax}}" >/dev/null 2>&1
+}
+
+# Write position via motorsd when running; otherwise write /tmp/ptz_pos.conf (and /etc when $4=1).
 ptz_write_pos() {
 	_p="${1:-0}"
 	_t="${2:-0}"
 	_f="${3:-$FOCUS_MS}"
 	_persist="${4:-0}"
-	case "$_f" in ''|*[!0-9-]*) _f=0 ;; esac
+	_f=$(ptz_sanitize_int "$_f" 0)
+	if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
+		ptz_motorsd_set_pos "$_p" "$_t" "$_f" "$_persist"
+		return $?
+	fi
 	_content=$(printf "PAN_MS=%s\nTILT_MS=%s\nFOCUS_MS=%s\n" "$_p" "$_t" "$_f")
 	printf '%s\n' "$_content" > "${PTZ_POS_TMP}.tmp" && mv "${PTZ_POS_TMP}.tmp" "$PTZ_POS_TMP"
 	[ "$_persist" = "1" ] && { ptz_persist_pos; return $?; }
@@ -157,6 +275,15 @@ ptz_apply_axis_delta() {
 	_dir="$1"
 	_ms="$2"
 	_persist="${3:-0}"
+	if [ -S "$MOTORSD_SOCK" ]; then
+		case "$_dir" in
+			far)  ptz_af_track_focus "$_ms" ;;
+			near) ptz_af_track_focus "$((-_ms))" ;;
+		esac
+		ptz_read_pos
+		[ "$_persist" = "1" ] && ptz_persist_pos
+		return 0
+	fi
 	ptz_read_pos
 	case "$_dir" in
 		right) PAN_MS=$((PAN_MS + _ms)) ;;
@@ -198,11 +325,9 @@ ptz_drive_axis_ms() {
 				"$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$_ldp" "$_ldt" "$_ldf" "$t0" "$((t0 + drv_chunk))" > /tmp/ptz_live.conf.tmp && \
 				mv /tmp/ptz_live.conf.tmp /tmp/ptz_live.conf
 		fi
-		if [ -n "$drv_role" ]; then
-			_cli_cmd="/usr/bin/motors-cli --socket /run/motorsd.sock --role $drv_role $drv_dir $drv_chunk"
-		else
-			_cli_cmd="/usr/bin/motors-cli --socket /run/motorsd.sock $drv_dir $drv_chunk"
-		fi
+		_cli_cmd="/usr/bin/motors-cli --socket /run/motorsd.sock"
+		[ -n "$drv_role" ] && _cli_cmd="$_cli_cmd --role $drv_role"
+		_cli_cmd="$_cli_cmd $drv_dir $drv_chunk"
 		_rc=0
 		$_cli_cmd >/dev/null 2>&1 || _rc=$?
 		rm -f /tmp/ptz_live.conf
@@ -276,14 +401,19 @@ ptz_drive_pan_tilt_ms() {
 		_short=0
 		[ "$_chunk" -ge 300 ] && [ "$_el" -lt $((_chunk - 180)) ] && _short=1
 		if [ "$_rc" -ne 0 ] || [ -f /tmp/ptz_job.cancel ] || [ "$_short" -eq 1 ]; then
-			if [ "$_el" -ge 20 ]; then
+			if [ -S "$MOTORSD_SOCK" ]; then
+				ptz_read_pos
+				ptz_persist_pos
+			elif [ "$_el" -ge 20 ]; then
 				ptz_read_pos
 				ptz_write_pos $((PAN_MS + _dp * _el)) $((TILT_MS + _dt * _el)) "$FOCUS_MS" 1
 			fi
 			return 1
 		fi
-		ptz_read_pos
-		ptz_write_pos $((PAN_MS + _dp * _chunk)) $((TILT_MS + _dt * _chunk)) "$FOCUS_MS" 0
+		if [ ! -S "$MOTORSD_SOCK" ]; then
+			ptz_read_pos
+			ptz_write_pos $((PAN_MS + _dp * _chunk)) $((TILT_MS + _dt * _chunk)) "$FOCUS_MS" 0
+		fi
 		_rem_p=$((_rem_p - _chunk))
 		_rem_t=$((_rem_t - _chunk))
 		if [ "$_rem_p" -ge 30 ] || [ "$_rem_t" -ge 30 ]; then

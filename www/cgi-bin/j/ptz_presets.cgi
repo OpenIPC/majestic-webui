@@ -13,6 +13,17 @@
 PRESETS_FILE="/etc/ptz_presets.tsv"
 BOOT_HOME_FILE="/etc/ptz_boot_home"
 MAP_BG_FILE="/tmp/ptz_map_bg.jpg"
+HOME_REF_FILE="/tmp/ptz_home_ref.jpg"
+BL_REF_FILE="/tmp/ptz_bl_ref.jpg"
+TR_REF_FILE="/tmp/ptz_tr_ref.jpg"
+
+ref_file_for() {
+	case "$1" in
+		bl) echo "$BL_REF_FILE" ;;
+		tr) echo "$TR_REF_FILE" ;;
+		*)  echo "$HOME_REF_FILE" ;;
+	esac
+}
 
 if [ ! -f "$PRESETS_FILE" ]; then
 	touch "$PRESETS_FILE" 2>/dev/null
@@ -176,10 +187,26 @@ emit_list() {
 	failed="${2:-0}"
 	cur_mag=$(get_current_mag)
 	ptz_read_live_pos
+	ptz_read_limits
+	lim_sup_bool="false"; [ "$LIMITS_SUPPORTED" = "1" ] && lim_sup_bool="true"
+	pos_tr_bool="true"; [ "$POS_TRUSTED" = "0" ] && pos_tr_bool="false"
+	pan_lim_bool="false"; [ "$PAN_LIMIT_ENABLED" = "1" ] && pan_lim_bool="true"
+	tilt_lim_bool="false"; [ "$TILT_LIMIT_ENABLED" = "1" ] && tilt_lim_bool="true"
+	hpan_lim_bool="false"; [ "$HARD_PAN_ENABLED" = "1" ] && hpan_lim_bool="true"
+	htilt_lim_bool="false"; [ "$HARD_TILT_ENABLED" = "1" ] && htilt_lim_bool="true"
 	boot_home=$(read_boot_home)
 	has_bg="false"
 	[ -s "$MAP_BG_FILE" ] && has_bg="true"
-	printf '{"ok":true,"current_mag":%s,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"boot_home":%s,"has_map_bg":%s' "${cur_mag:-null}" "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$boot_home" "$has_bg"
+	has_href="false"
+	[ -s "$HOME_REF_FILE" ] && has_href="true"
+	has_blref="false"
+	[ -s "$BL_REF_FILE" ] && has_blref="true"
+	has_trref="false"
+	[ -s "$TR_REF_FILE" ] && has_trref="true"
+	printf '{"ok":true,"current_mag":%s,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"boot_home":%s,"has_map_bg":%s,"refs":{"home":%s,"bl":%s,"tr":%s},"limits_supported":%s,"pos_trusted":%s,"limits":{"pan_enabled":%s,"pan_min_ms":%s,"pan_max_ms":%s,"tilt_enabled":%s,"tilt_min_ms":%s,"tilt_max_ms":%s,"hard_pan_enabled":%s,"hard_pan_min_ms":%s,"hard_pan_max_ms":%s,"hard_tilt_enabled":%s,"hard_tilt_min_ms":%s,"hard_tilt_max_ms":%s}' \
+		"${cur_mag:-null}" "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$boot_home" "$has_bg" "$has_href" "$has_blref" "$has_trref" "$lim_sup_bool" "$pos_tr_bool" \
+		"$pan_lim_bool" "$PAN_MIN_MS" "$PAN_MAX_MS" "$tilt_lim_bool" "$TILT_MIN_MS" "$TILT_MAX_MS" \
+		"$hpan_lim_bool" "$HARD_PAN_MIN_MS" "$HARD_PAN_MAX_MS" "$htilt_lim_bool" "$HARD_TILT_MIN_MS" "$HARD_TILT_MAX_MS"
 	[ "$failed" = "1" ] && printf ',"failed":true'
 	if [ -n "$extra_msg" ]; then
 		esc_msg=$(json_escape "$extra_msg")
@@ -229,6 +256,22 @@ IN_TILT=""
 IN_FOCUS=""
 IN_MAG=""
 PERSIST="0"
+LIMIT_MODE=""
+LIMIT_SCOPE="soft"
+REF_KEY="home"
+IN_SPEED="0"
+IN_PAN_EN=""
+IN_PAN_MIN=""
+IN_PAN_MAX=""
+IN_TILT_EN=""
+IN_TILT_MIN=""
+IN_TILT_MAX=""
+IN_HPAN_EN=""
+IN_HPAN_MIN=""
+IN_HPAN_MAX=""
+IN_HTILT_EN=""
+IN_HTILT_MIN=""
+IN_HTILT_MAX=""
 
 for param in $(echo "$RAW_QS" | tr '&' ' '); do
 	case "$param" in
@@ -238,26 +281,44 @@ for param in $(echo "$RAW_QS" | tr '&' ' '); do
 		dir=*) DIR=$(echo "${param#*=}" | tr -cd 'a-z') ;;
 		run_af=*) RUN_AF=$(echo "${param#*=}" | tr -cd '0-1') ;;
 		zoom_restore=*) ZOOM_RESTORE=$(echo "${param#*=}" | tr -cd '0-1') ;;
-		pan_ms=*) IN_PAN=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		tilt_ms=*) IN_TILT=$(echo "${param#*=}" | tr -cd '0-9-') ;;
-		focus_ms=*) IN_FOCUS=$(echo "${param#*=}" | tr -cd '0-9-') ;;
+		pan_ms=*) IN_PAN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		tilt_ms=*) IN_TILT=$(ptz_sanitize_int "${param#*=}" "") ;;
+		focus_ms=*) IN_FOCUS=$(ptz_sanitize_int "${param#*=}" "") ;;
 		mag=*) IN_MAG=$(echo "${param#*=}" | tr -cd '0-9.') ;;
 		persist=1) PERSIST="1" ;;
+		limit_mode=*) LIMIT_MODE=$(echo "${param#*=}" | tr -cd 'a-z_') ;;
+		limit_scope=*) LIMIT_SCOPE=$(echo "${param#*=}" | tr -cd 'a-z') ;;
+		ref=*) REF_KEY=$(echo "${param#*=}" | tr -cd 'a-z') ;;
+		pan_enabled=*) IN_PAN_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
+		pan_min_ms=*) IN_PAN_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		pan_max_ms=*) IN_PAN_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
+		tilt_enabled=*) IN_TILT_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
+		tilt_min_ms=*) IN_TILT_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		tilt_max_ms=*) IN_TILT_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
+		hard_pan_enabled=*) IN_HPAN_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
+		hard_pan_min_ms=*) IN_HPAN_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		hard_pan_max_ms=*) IN_HPAN_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
+		hard_tilt_enabled=*) IN_HTILT_EN=$(echo "${param#*=}" | tr -cd '0-1') ;;
+		hard_tilt_min_ms=*) IN_HTILT_MIN=$(ptz_sanitize_int "${param#*=}" "") ;;
+		hard_tilt_max_ms=*) IN_HTILT_MAX=$(ptz_sanitize_int "${param#*=}" "") ;;
 	esac
 done
 
-if [ "$ACT" = "map_bg" ]; then
-	if [ -s "$MAP_BG_FILE" ]; then
+if [ "$ACT" = "map_bg" ] || [ "$ACT" = "home_ref" ] || [ "$ACT" = "get_ref" ]; then
+	_img="$MAP_BG_FILE"
+	[ "$ACT" = "home_ref" ] && _img="$HOME_REF_FILE"
+	[ "$ACT" = "get_ref" ] && _img=$(ref_file_for "$REF_KEY")
+	if [ -s "$_img" ]; then
 		echo "HTTP/1.1 200 OK"
 		echo "Content-Type: image/jpeg"
 		echo "Cache-Control: no-store"
 		echo ""
-		cat "$MAP_BG_FILE"
+		cat "$_img"
 	else
 		echo "HTTP/1.1 404 Not Found"
 		echo "Content-Type: text/plain"
 		echo ""
-		echo "No map background image"
+		echo "No reference image"
 	fi
 	exit 0
 fi
@@ -333,7 +394,7 @@ case "$ACT" in
 				[0-9]*) CUR_MAG="$IN_MAG" ;;
 			esac
 		fi
-		ptz_read_pos
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 		SAVE_PAN="$PAN_MS"
 		SAVE_TILT="$TILT_MS"
 		SAVE_FOCUS="$FOCUS_MS"
@@ -404,9 +465,25 @@ EOF
 
 	zero)
 		need_ptz_lock
-		ptz_read_pos
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
+		ptz_read_limits
+		_shifted_lim=0
+		if [ "$LIMITS_SUPPORTED" = "1" ] && { [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ] || [ "$HARD_PAN_ENABLED" = "1" ] || [ "$HARD_TILT_ENABLED" = "1" ] || [ "$HARD_PAN_MIN_MS" -ne 0 ] || [ "$HARD_PAN_MAX_MS" -ne 0 ] || [ "$HARD_TILT_MIN_MS" -ne 0 ] || [ "$HARD_TILT_MAX_MS" -ne 0 ]; }; then
+			if ! ptz_write_limits "$PAN_LIMIT_ENABLED" $((PAN_MIN_MS - PAN_MS)) $((PAN_MAX_MS - PAN_MS)) "$TILT_LIMIT_ENABLED" $((TILT_MIN_MS - TILT_MS)) $((TILT_MAX_MS - TILT_MS)) \
+				"$HARD_PAN_ENABLED" $((HARD_PAN_MIN_MS - PAN_MS)) $((HARD_PAN_MAX_MS - PAN_MS)) "$HARD_TILT_ENABLED" $((HARD_TILT_MIN_MS - TILT_MS)) $((HARD_TILT_MAX_MS - TILT_MS)); then
+				echo '{"ok":false,"error":"Failed to shift limits to new Origin"}'
+				exit 0
+			fi
+			_shifted_lim=1
+		fi
+		if ! ptz_write_pos 0 0 0 1; then
+			[ "$_shifted_lim" = "1" ] && ptz_write_limits "$PAN_LIMIT_ENABLED" "$PAN_MIN_MS" "$PAN_MAX_MS" "$TILT_LIMIT_ENABLED" "$TILT_MIN_MS" "$TILT_MAX_MS" \
+				"$HARD_PAN_ENABLED" "$HARD_PAN_MIN_MS" "$HARD_PAN_MAX_MS" "$HARD_TILT_ENABLED" "$HARD_TILT_MIN_MS" "$HARD_TILT_MAX_MS" >/dev/null 2>&1 || true
+			echo '{"ok":false,"error":"Failed to re-anchor position"}'
+			exit 0
+		fi
 		if [ -f "$PRESETS_FILE" ] && { [ "$PAN_MS" -ne 0 ] || [ "$TILT_MS" -ne 0 ] || [ "$FOCUS_MS" -ne 0 ]; }; then
-			awk -F'|' -v OFS='|' -v dp="$PAN_MS" -v dt="$TILT_MS" -v df="$FOCUS_MS" '
+			if ! awk -F'|' -v OFS='|' -v dp="$PAN_MS" -v dt="$TILT_MS" -v df="$FOCUS_MS" '
 				/^[[:space:]]*$/ { next }
 				{
 					$6 = ($6 + 0) - dp
@@ -414,10 +491,389 @@ EOF
 					if ($8 != "" && $8 != "null") $8 = ($8 + 0) - df
 					print $0
 				}
-			' "$PRESETS_FILE" > "${PRESETS_FILE}.tmp" && mv "${PRESETS_FILE}.tmp" "$PRESETS_FILE"
+			' "$PRESETS_FILE" > "${PRESETS_FILE}.tmp" || ! mv "${PRESETS_FILE}.tmp" "$PRESETS_FILE"; then
+				rm -f "${PRESETS_FILE}.tmp" 2>/dev/null || true
+				echo '{"ok":false,"error":"Origin updated, but failed to shift saved presets"}'
+				exit 0
+			fi
 		fi
-		ptz_write_pos 0 0 0 1
 		emit_list "Current camera direction set as new Origin (0, 0, 0); saved presets shifted to match"
+		;;
+
+	set_limits)
+		need_ptz_lock
+		ptz_read_limits
+		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
+		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
+		_old_hpmin="$HARD_PAN_MIN_MS"; _old_hpmax="$HARD_PAN_MAX_MS"
+		_old_htmin="$HARD_TILT_MIN_MS"; _old_htmax="$HARD_TILT_MAX_MS"
+		_old_pmin="$PAN_MIN_MS"; _old_pmax="$PAN_MAX_MS"
+		_old_tmin="$TILT_MIN_MS"; _old_tmax="$TILT_MAX_MS"
+		_msg="End-stops updated"
+		if [ "$LIMIT_MODE" = "clear_hard" ]; then
+			HARD_PAN_ENABLED=0; HARD_PAN_MIN_MS=0; HARD_PAN_MAX_MS=0
+			HARD_TILT_ENABLED=0; HARD_TILT_MIN_MS=0; HARD_TILT_MAX_MS=0
+			_msg="Hard end-stops cleared"
+		elif [ "$LIMIT_SCOPE" = "hard" ]; then
+			case "$LIMIT_MODE" in
+				mark_pan_min)
+					HARD_PAN_MIN_MS="$PAN_MS"
+					[ "$HARD_PAN_MAX_MS" -le "$HARD_PAN_MIN_MS" ] && HARD_PAN_ENABLED=0
+					_msg="Hard Left stop set to ${HARD_PAN_MIN_MS}ms"
+					;;
+				mark_pan_max)
+					HARD_PAN_MAX_MS="$PAN_MS"
+					[ "$HARD_PAN_MAX_MS" -le "$HARD_PAN_MIN_MS" ] && HARD_PAN_ENABLED=0
+					_msg="Hard Right stop set to ${HARD_PAN_MAX_MS}ms"
+					;;
+				mark_tilt_min)
+					HARD_TILT_MIN_MS="$TILT_MS"
+					[ "$HARD_TILT_MAX_MS" -le "$HARD_TILT_MIN_MS" ] && HARD_TILT_ENABLED=0
+					_msg="Hard Down stop set to ${HARD_TILT_MIN_MS}ms"
+					;;
+				mark_tilt_max)
+					HARD_TILT_MAX_MS="$TILT_MS"
+					[ "$HARD_TILT_MAX_MS" -le "$HARD_TILT_MIN_MS" ] && HARD_TILT_ENABLED=0
+					_msg="Hard Up stop set to ${HARD_TILT_MAX_MS}ms"
+					;;
+				mark_bl)
+					HARD_PAN_MIN_MS="$PAN_MS"; HARD_TILT_MIN_MS="$TILT_MS"
+					[ "$HARD_PAN_MAX_MS" -le "$HARD_PAN_MIN_MS" ] && HARD_PAN_ENABLED=0
+					[ "$HARD_TILT_MAX_MS" -le "$HARD_TILT_MIN_MS" ] && HARD_TILT_ENABLED=0
+					_msg="Hard Bottom-Left stop set (Pan ${HARD_PAN_MIN_MS}ms, Tilt ${HARD_TILT_MIN_MS}ms)"
+					;;
+				mark_tr)
+					HARD_PAN_MAX_MS="$PAN_MS"; HARD_TILT_MAX_MS="$TILT_MS"
+					[ "$HARD_PAN_MAX_MS" -le "$HARD_PAN_MIN_MS" ] && HARD_PAN_ENABLED=0
+					[ "$HARD_TILT_MAX_MS" -le "$HARD_TILT_MIN_MS" ] && HARD_TILT_ENABLED=0
+					_msg="Hard Top-Right stop set (Pan ${HARD_PAN_MAX_MS}ms, Tilt ${HARD_TILT_MAX_MS}ms)"
+					;;
+				clear_all)
+					HARD_PAN_ENABLED=0; HARD_PAN_MIN_MS=0; HARD_PAN_MAX_MS=0
+					HARD_TILT_ENABLED=0; HARD_TILT_MIN_MS=0; HARD_TILT_MAX_MS=0
+					_msg="Hard end-stops cleared"
+					;;
+			esac
+			if [ "$LIMIT_MODE" != "clear_all" ]; then
+				if [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$PAN_MAX_MS" -gt "$PAN_MIN_MS" ]; then
+					if [ "$_old_hpmax" -gt "$_old_hpmin" ]; then
+						PAN_MIN_MS=$((PAN_MIN_MS + HARD_PAN_MIN_MS - _old_hpmin))
+						PAN_MAX_MS=$((PAN_MAX_MS + HARD_PAN_MAX_MS - _old_hpmax))
+					fi
+					if [ "$HARD_PAN_MAX_MS" -gt "$HARD_PAN_MIN_MS" ]; then
+						[ "$PAN_MIN_MS" -lt "$HARD_PAN_MIN_MS" ] && PAN_MIN_MS="$HARD_PAN_MIN_MS"
+						[ "$PAN_MAX_MS" -gt "$HARD_PAN_MAX_MS" ] && PAN_MAX_MS="$HARD_PAN_MAX_MS"
+						if [ "$PAN_MIN_MS" -ge "$PAN_MAX_MS" ]; then
+							PAN_MIN_MS="$HARD_PAN_MIN_MS"
+							PAN_MAX_MS="$HARD_PAN_MAX_MS"
+						fi
+					fi
+				fi
+				if [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$TILT_MAX_MS" -gt "$TILT_MIN_MS" ]; then
+					if [ "$_old_htmax" -gt "$_old_htmin" ]; then
+						TILT_MIN_MS=$((TILT_MIN_MS + HARD_TILT_MIN_MS - _old_htmin))
+						TILT_MAX_MS=$((TILT_MAX_MS + HARD_TILT_MAX_MS - _old_htmax))
+					fi
+					if [ "$HARD_TILT_MAX_MS" -gt "$HARD_TILT_MIN_MS" ]; then
+						[ "$TILT_MIN_MS" -lt "$HARD_TILT_MIN_MS" ] && TILT_MIN_MS="$HARD_TILT_MIN_MS"
+						[ "$TILT_MAX_MS" -gt "$HARD_TILT_MAX_MS" ] && TILT_MAX_MS="$HARD_TILT_MAX_MS"
+						if [ "$TILT_MIN_MS" -ge "$TILT_MAX_MS" ]; then
+							TILT_MIN_MS="$HARD_TILT_MIN_MS"
+							TILT_MAX_MS="$HARD_TILT_MAX_MS"
+						fi
+					fi
+				fi
+				if [ "$PAN_MIN_MS" -ne "$_old_pmin" ] || [ "$PAN_MAX_MS" -ne "$_old_pmax" ] || [ "$TILT_MIN_MS" -ne "$_old_tmin" ] || [ "$TILT_MAX_MS" -ne "$_old_tmax" ]; then
+					_msg="${_msg} (Soft limits adjusted to match)"
+				fi
+			fi
+		else
+		case "$LIMIT_MODE" in
+			mark_pan_min)
+				PAN_MIN_MS="$PAN_MS"
+				if [ "$PAN_MAX_MS" -gt "$PAN_MIN_MS" ]; then
+					_msg="Left Pan stop set to ${PAN_MIN_MS}ms (${PAN_MIN_MS}..${PAN_MAX_MS}ms)"
+				else
+					PAN_LIMIT_ENABLED=0
+					_msg="Left Pan stop saved (${PAN_MIN_MS}ms); set Right stop > ${PAN_MIN_MS}ms to enable"
+				fi
+				;;
+			mark_pan_max)
+				PAN_MAX_MS="$PAN_MS"
+				if [ "$PAN_MAX_MS" -gt "$PAN_MIN_MS" ]; then
+					_msg="Right Pan stop set to ${PAN_MAX_MS}ms (${PAN_MIN_MS}..${PAN_MAX_MS}ms)"
+				else
+					PAN_LIMIT_ENABLED=0
+					_msg="Right Pan stop saved (${PAN_MAX_MS}ms); set Left stop < ${PAN_MAX_MS}ms to enable"
+				fi
+				;;
+			clear_pan)
+				PAN_LIMIT_ENABLED=0
+				PAN_MIN_MS=0
+				PAN_MAX_MS=0
+				_msg="Pan software end-stops cleared"
+				;;
+			mark_tilt_min)
+				TILT_MIN_MS="$TILT_MS"
+				if [ "$TILT_MAX_MS" -gt "$TILT_MIN_MS" ]; then
+					_msg="Down Tilt stop set to ${TILT_MIN_MS}ms (${TILT_MIN_MS}..${TILT_MAX_MS}ms)"
+				else
+					TILT_LIMIT_ENABLED=0
+					_msg="Down Tilt stop saved (${TILT_MIN_MS}ms); set Up stop > ${TILT_MIN_MS}ms to enable"
+				fi
+				;;
+			mark_tilt_max)
+				TILT_MAX_MS="$TILT_MS"
+				if [ "$TILT_MAX_MS" -gt "$TILT_MIN_MS" ]; then
+					_msg="Up Tilt stop set to ${TILT_MAX_MS}ms (${TILT_MIN_MS}..${TILT_MAX_MS}ms)"
+				else
+					TILT_LIMIT_ENABLED=0
+					_msg="Up Tilt stop saved (${TILT_MAX_MS}ms); set Down stop < ${TILT_MAX_MS}ms to enable"
+				fi
+				;;
+			clear_tilt)
+				TILT_LIMIT_ENABLED=0
+				TILT_MIN_MS=0
+				TILT_MAX_MS=0
+				_msg="Tilt software end-stops cleared"
+				;;
+			mark_bl)
+				PAN_MIN_MS="$PAN_MS"
+				TILT_MIN_MS="$TILT_MS"
+				[ "$PAN_MAX_MS" -le "$PAN_MIN_MS" ] && PAN_LIMIT_ENABLED=0
+				[ "$TILT_MAX_MS" -le "$TILT_MIN_MS" ] && TILT_LIMIT_ENABLED=0
+				_msg="Bottom-Left stop set (Pan ${PAN_MIN_MS}ms, Tilt ${TILT_MIN_MS}ms)"
+				;;
+			mark_tr)
+				PAN_MAX_MS="$PAN_MS"
+				TILT_MAX_MS="$TILT_MS"
+				[ "$PAN_MAX_MS" -le "$PAN_MIN_MS" ] && PAN_LIMIT_ENABLED=0
+				[ "$TILT_MAX_MS" -le "$TILT_MIN_MS" ] && TILT_LIMIT_ENABLED=0
+				_msg="Top-Right stop set (Pan ${PAN_MAX_MS}ms, Tilt ${TILT_MAX_MS}ms)"
+				;;
+			clear_all)
+				PAN_LIMIT_ENABLED=0
+				PAN_MIN_MS=0
+				PAN_MAX_MS=0
+				TILT_LIMIT_ENABLED=0
+				TILT_MIN_MS=0
+				TILT_MAX_MS=0
+				_msg="All software end-stops cleared"
+				;;
+			*)
+				[ -n "$IN_PAN_EN" ] && PAN_LIMIT_ENABLED="$IN_PAN_EN"
+				[ -n "$IN_PAN_MIN" ] && PAN_MIN_MS="$IN_PAN_MIN"
+				[ -n "$IN_PAN_MAX" ] && PAN_MAX_MS="$IN_PAN_MAX"
+				[ -n "$IN_TILT_EN" ] && TILT_LIMIT_ENABLED="$IN_TILT_EN"
+				[ -n "$IN_TILT_MIN" ] && TILT_MIN_MS="$IN_TILT_MIN"
+				[ -n "$IN_TILT_MAX" ] && TILT_MAX_MS="$IN_TILT_MAX"
+				[ -n "$IN_HPAN_EN" ] && HARD_PAN_ENABLED="$IN_HPAN_EN"
+				[ -n "$IN_HPAN_MIN" ] && HARD_PAN_MIN_MS="$IN_HPAN_MIN"
+				[ -n "$IN_HPAN_MAX" ] && HARD_PAN_MAX_MS="$IN_HPAN_MAX"
+				[ -n "$IN_HTILT_EN" ] && HARD_TILT_ENABLED="$IN_HTILT_EN"
+				[ -n "$IN_HTILT_MIN" ] && HARD_TILT_MIN_MS="$IN_HTILT_MIN"
+				[ -n "$IN_HTILT_MAX" ] && HARD_TILT_MAX_MS="$IN_HTILT_MAX"
+				;;
+		esac
+		fi
+		if [ "$LIMIT_MODE" != "clear_all" ] && [ "$LIMIT_MODE" != "clear_pan" ] && [ "$HARD_PAN_ENABLED" = "1" ] && [ "$HARD_PAN_MAX_MS" -gt "$HARD_PAN_MIN_MS" ]; then
+			if [ "$PAN_LIMIT_ENABLED" = "1" ] || [ "$PAN_MIN_MS" -ne 0 ] || [ "$PAN_MAX_MS" -ne 0 ]; then
+				_adj_p=0
+				if [ "$PAN_MIN_MS" -lt "$HARD_PAN_MIN_MS" ]; then PAN_MIN_MS="$HARD_PAN_MIN_MS"; _adj_p=1; fi
+				if [ "$PAN_MAX_MS" -gt "$HARD_PAN_MAX_MS" ]; then PAN_MAX_MS="$HARD_PAN_MAX_MS"; _adj_p=1; fi
+				if [ "$PAN_MIN_MS" -ge "$PAN_MAX_MS" ]; then
+					_span=$((HARD_PAN_MAX_MS - HARD_PAN_MIN_MS))
+					_ins=$((_span / 10)); [ "$_ins" -gt 300 ] && _ins=300
+					[ $((_ins * 2)) -ge "$_span" ] && _ins=0
+					PAN_MIN_MS=$((HARD_PAN_MIN_MS + _ins))
+					PAN_MAX_MS=$((HARD_PAN_MAX_MS - _ins))
+					_adj_p=1
+				fi
+				[ "$_adj_p" = "1" ] && _msg="${_msg} (Soft Pan clamped inside Hard)"
+			fi
+		fi
+		if [ "$LIMIT_MODE" != "clear_all" ] && [ "$LIMIT_MODE" != "clear_tilt" ] && [ "$HARD_TILT_ENABLED" = "1" ] && [ "$HARD_TILT_MAX_MS" -gt "$HARD_TILT_MIN_MS" ]; then
+			if [ "$TILT_LIMIT_ENABLED" = "1" ] || [ "$TILT_MIN_MS" -ne 0 ] || [ "$TILT_MAX_MS" -ne 0 ]; then
+				_adj_t=0
+				if [ "$TILT_MIN_MS" -lt "$HARD_TILT_MIN_MS" ]; then TILT_MIN_MS="$HARD_TILT_MIN_MS"; _adj_t=1; fi
+				if [ "$TILT_MAX_MS" -gt "$HARD_TILT_MAX_MS" ]; then TILT_MAX_MS="$HARD_TILT_MAX_MS"; _adj_t=1; fi
+				if [ "$TILT_MIN_MS" -ge "$TILT_MAX_MS" ]; then
+					_span=$((HARD_TILT_MAX_MS - HARD_TILT_MIN_MS))
+					_ins=$((_span / 10)); [ "$_ins" -gt 300 ] && _ins=300
+					[ $((_ins * 2)) -ge "$_span" ] && _ins=0
+					TILT_MIN_MS=$((HARD_TILT_MIN_MS + _ins))
+					TILT_MAX_MS=$((HARD_TILT_MAX_MS - _ins))
+					_adj_t=1
+				fi
+				[ "$_adj_t" = "1" ] && _msg="${_msg} (Soft Tilt clamped inside Hard)"
+			fi
+		fi
+		if [ "$PAN_LIMIT_ENABLED" = "1" ] && [ "$PAN_MIN_MS" -ge "$PAN_MAX_MS" ]; then
+			echo '{"ok":false,"error":"Pan min must be less than Pan max"}'
+			exit 0
+		fi
+		if [ "$TILT_LIMIT_ENABLED" = "1" ] && [ "$TILT_MIN_MS" -ge "$TILT_MAX_MS" ]; then
+			echo '{"ok":false,"error":"Tilt min must be less than Tilt max"}'
+			exit 0
+		fi
+		if [ "$HARD_PAN_ENABLED" = "1" ] && [ "$HARD_PAN_MIN_MS" -ge "$HARD_PAN_MAX_MS" ]; then
+			echo '{"ok":false,"error":"Hard Pan min must be less than Hard Pan max"}'
+			exit 0
+		fi
+		if [ "$HARD_TILT_ENABLED" = "1" ] && [ "$HARD_TILT_MIN_MS" -ge "$HARD_TILT_MAX_MS" ]; then
+			echo '{"ok":false,"error":"Hard Tilt min must be less than Hard Tilt max"}'
+			exit 0
+		fi
+		if ptz_write_limits "$PAN_LIMIT_ENABLED" "$PAN_MIN_MS" "$PAN_MAX_MS" "$TILT_LIMIT_ENABLED" "$TILT_MIN_MS" "$TILT_MAX_MS" \
+			"$HARD_PAN_ENABLED" "$HARD_PAN_MIN_MS" "$HARD_PAN_MAX_MS" "$HARD_TILT_ENABLED" "$HARD_TILT_MIN_MS" "$HARD_TILT_MAX_MS"; then
+			emit_list "$_msg"
+		else
+			echo '{"ok":false,"error":"Failed to apply software end-stops"}'
+		fi
+		;;
+
+	reanchor)
+		need_ptz_lock
+		ptz_read_limits
+		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
+		if [ "$LIMIT_SCOPE" = "soft" ]; then
+			_slabel="Soft"
+			_rpmin="$PAN_MIN_MS"; _rpmax="$PAN_MAX_MS"
+			_rtmin="$TILT_MIN_MS"; _rtmax="$TILT_MAX_MS"
+		else
+			_slabel="Hard"
+			_rpmin="$HARD_PAN_MIN_MS"; _rpmax="$HARD_PAN_MAX_MS"
+			_rtmin="$HARD_TILT_MIN_MS"; _rtmax="$HARD_TILT_MAX_MS"
+		fi
+		_has_rpan=0; [ "$_rpmax" -gt "$_rpmin" ] && _has_rpan=1
+		_has_rtilt=0; [ "$_rtmax" -gt "$_rtmin" ] && _has_rtilt=1
+		_rmsg=""
+		case "$LIMIT_MODE" in
+			mark_pan_min)
+				[ "$_has_rpan" = "1" ] || { echo "{\"ok\":false,\"error\":\"Set ${_slabel} Pan limits first before syncing Left\"}"; exit 0; }
+				PAN_MS="$_rpmin"
+				_rmsg="Synced Pan to ${_slabel} Left (${PAN_MS}ms)"
+				;;
+			mark_pan_max)
+				[ "$_has_rpan" = "1" ] || { echo "{\"ok\":false,\"error\":\"Set ${_slabel} Pan limits first before syncing Right\"}"; exit 0; }
+				PAN_MS="$_rpmax"
+				_rmsg="Synced Pan to ${_slabel} Right (${PAN_MS}ms)"
+				;;
+			mark_tilt_min)
+				[ "$_has_rtilt" = "1" ] || { echo "{\"ok\":false,\"error\":\"Set ${_slabel} Tilt limits first before syncing Down\"}"; exit 0; }
+				TILT_MS="$_rtmin"
+				_rmsg="Synced Tilt to ${_slabel} Down (${TILT_MS}ms)"
+				;;
+			mark_tilt_max)
+				[ "$_has_rtilt" = "1" ] || { echo "{\"ok\":false,\"error\":\"Set ${_slabel} Tilt limits first before syncing Up\"}"; exit 0; }
+				TILT_MS="$_rtmax"
+				_rmsg="Synced Tilt to ${_slabel} Up (${TILT_MS}ms)"
+				;;
+			mark_bl)
+				[ "$_has_rpan" = "1" ] && [ "$_has_rtilt" = "1" ] || { echo "{\"ok\":false,\"error\":\"Set ${_slabel} Pan and Tilt limits first before syncing Bottom-Left\"}"; exit 0; }
+				PAN_MS="$_rpmin"
+				TILT_MS="$_rtmin"
+				_rmsg="Synced to ${_slabel} Bottom-Left (Pan ${PAN_MS}ms, Tilt ${TILT_MS}ms)"
+				;;
+			mark_tr)
+				[ "$_has_rpan" = "1" ] && [ "$_has_rtilt" = "1" ] || { echo "{\"ok\":false,\"error\":\"Set ${_slabel} Pan and Tilt limits first before syncing Top-Right\"}"; exit 0; }
+				PAN_MS="$_rpmax"
+				TILT_MS="$_rtmax"
+				_rmsg="Synced to ${_slabel} Top-Right (Pan ${PAN_MS}ms, Tilt ${TILT_MS}ms)"
+				;;
+			*)
+				echo '{"ok":false,"error":"Invalid sync target"}'
+				exit 0
+				;;
+		esac
+		ptz_write_pos "$PAN_MS" "$TILT_MS" "$FOCUS_MS" 1
+		emit_list "$_rmsg"
+		;;
+
+	goto_limit)
+		if ! motor_service_ready; then
+			echo '{"ok":false,"error":"Motor service is unavailable"}'
+			exit 0
+		fi
+		if ! acquire_ptz_lock; then
+			old_pid=$(cat /tmp/ptz_job.lock/pid 2>/dev/null)
+			: > /tmp/ptz_job.cancel 2>/dev/null || true
+			/usr/bin/motors-cli --socket /run/motorsd.sock stop >/dev/null 2>&1 || true
+			w=0
+			while [ $w -lt 15 ] && [ -d /tmp/ptz_job.lock ]; do
+				usleep 80000 2>/dev/null || sleep 1
+				w=$((w + 1))
+			done
+			if [ -d /tmp/ptz_job.lock ]; then
+				[ -n "$old_pid" ] && kill -9 "$old_pid" 2>/dev/null || true
+				rm -rf /tmp/ptz_job.lock 2>/dev/null || true
+			fi
+			if ! acquire_ptz_lock; then
+				echo '{"ok":false,"error":"Another PTZ move is in progress"}'
+				exit 0
+			fi
+		fi
+		trap 'rm -f /tmp/ptz_job.cancel 2>/dev/null || true; if [ "$(cat /tmp/ptz_job.lock/pid 2>/dev/null)" = "$$" ]; then rm -rf /tmp/ptz_job.lock 2>/dev/null || true; fi' EXIT
+		ptz_read_limits
+		[ "$LIMITS_SUPPORTED" = "1" ] || { echo '{"ok":false,"error":"Limits require motorsd"}'; exit 0; }
+		[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+		ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
+		_tp="$PAN_MS"
+		_tt="$TILT_MS"
+		_glabel=""
+		if [ "$LIMIT_SCOPE" = "hard" ]; then
+			_has_p=0; [ "$HARD_PAN_MAX_MS" -gt "$HARD_PAN_MIN_MS" ] && _has_p=1
+			_has_t=0; [ "$HARD_TILT_MAX_MS" -gt "$HARD_TILT_MIN_MS" ] && _has_t=1
+			case "$LIMIT_MODE" in
+				mark_pan_min) [ "$_has_p" = "1" ] || { echo '{"ok":false,"error":"Hard Pan limits not set"}'; exit 0; }; _tp="$HARD_PAN_MIN_MS"; _glabel="Hard Left" ;;
+				mark_pan_max) [ "$_has_p" = "1" ] || { echo '{"ok":false,"error":"Hard Pan limits not set"}'; exit 0; }; _tp="$HARD_PAN_MAX_MS"; _glabel="Hard Right" ;;
+				mark_tilt_min) [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Hard Tilt limits not set"}'; exit 0; }; _tt="$HARD_TILT_MIN_MS"; _glabel="Hard Down" ;;
+				mark_tilt_max) [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Hard Tilt limits not set"}'; exit 0; }; _tt="$HARD_TILT_MAX_MS"; _glabel="Hard Up" ;;
+				mark_bl) [ "$_has_p" = "1" ] && [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Hard Pan & Tilt limits not set"}'; exit 0; }; _tp="$HARD_PAN_MIN_MS"; _tt="$HARD_TILT_MIN_MS"; _glabel="Hard Bottom-Left" ;;
+				mark_tr) [ "$_has_p" = "1" ] && [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Hard Pan & Tilt limits not set"}'; exit 0; }; _tp="$HARD_PAN_MAX_MS"; _tt="$HARD_TILT_MAX_MS"; _glabel="Hard Top-Right" ;;
+				*) echo '{"ok":false,"error":"Invalid limit target"}'; exit 0 ;;
+			esac
+			if { [ "$PAN_LIMIT_ENABLED" = "1" ] && { [ "$_tp" -lt "$PAN_MIN_MS" ] || [ "$_tp" -gt "$PAN_MAX_MS" ]; }; } || \
+			   { [ "$TILT_LIMIT_ENABLED" = "1" ] && { [ "$_tt" -lt "$TILT_MIN_MS" ] || [ "$_tt" -gt "$TILT_MAX_MS" ]; }; }; then
+				echo '{"ok":false,"error":"Turn Soft Limits OFF first to move to an outer Hard Limit"}'
+				exit 0
+			fi
+		else
+			_has_p=0; [ "$PAN_MAX_MS" -gt "$PAN_MIN_MS" ] && _has_p=1
+			_has_t=0; [ "$TILT_MAX_MS" -gt "$TILT_MIN_MS" ] && _has_t=1
+			case "$LIMIT_MODE" in
+				mark_pan_min) [ "$_has_p" = "1" ] || { echo '{"ok":false,"error":"Soft Pan limits not set"}'; exit 0; }; _tp="$PAN_MIN_MS"; _glabel="Soft Left" ;;
+				mark_pan_max) [ "$_has_p" = "1" ] || { echo '{"ok":false,"error":"Soft Pan limits not set"}'; exit 0; }; _tp="$PAN_MAX_MS"; _glabel="Soft Right" ;;
+				mark_tilt_min) [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Soft Tilt limits not set"}'; exit 0; }; _tt="$TILT_MIN_MS"; _glabel="Soft Down" ;;
+				mark_tilt_max) [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Soft Tilt limits not set"}'; exit 0; }; _tt="$TILT_MAX_MS"; _glabel="Soft Up" ;;
+				mark_bl) [ "$_has_p" = "1" ] && [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Soft Pan & Tilt limits not set"}'; exit 0; }; _tp="$PAN_MIN_MS"; _tt="$TILT_MIN_MS"; _glabel="Soft Bottom-Left" ;;
+				mark_tr) [ "$_has_p" = "1" ] && [ "$_has_t" = "1" ] || { echo '{"ok":false,"error":"Soft Pan & Tilt limits not set"}'; exit 0; }; _tp="$PAN_MAX_MS"; _tt="$TILT_MAX_MS"; _glabel="Soft Top-Right" ;;
+				*) echo '{"ok":false,"error":"Invalid limit target"}'; exit 0 ;;
+			esac
+		fi
+		_dp=$((_tp - PAN_MS))
+		_dt=$((_tt - TILT_MS))
+		rm -f /tmp/ptz_job.cancel 2>/dev/null || true
+		wget -qO- -T 1 --post-data="" "http://127.0.0.1/ptz?move=stop" >/dev/null 2>&1 || true
+		/usr/bin/motorsctl --socket /run/motorsd.sock \
+			'{"version":1,"id":"preempt-af","op":"acquire","axis":"focus","role":"manual","lease_ms":50}' >/dev/null 2>&1 || true
+		/usr/bin/motors-cli --socket /run/motorsd.sock stop >/dev/null 2>&1 || true
+		usleep 80000 2>/dev/null || true
+		if [ "$_dp" -gt 0 ]; then
+			ptz_drive_axis_ms right "$_dp" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+		elif [ "$_dp" -lt 0 ]; then
+			ptz_drive_axis_ms left "$((0 - _dp))" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+		fi
+		if [ "$_dt" -gt 0 ]; then
+			ptz_drive_axis_ms up "$_dt" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+		elif [ "$_dt" -lt 0 ]; then
+			ptz_drive_axis_ms down "$((0 - _dt))" automation || { emit_list "Move to ${_glabel} stopped early" 1; exit 0; }
+		fi
+		ptz_read_pos
+		ptz_persist_pos || true
+		emit_list "Moved to ${_glabel} (Pan ${PAN_MS}ms, Tilt ${TILT_MS}ms)"
 		;;
 
 	shift_all)
@@ -494,6 +950,11 @@ EOF
 		[ -z "$CLEAN_NAME" ] && CLEAN_NAME="${EXISTING_NAME:-Home}"
 		upsert_preset_row "$bh" "${bh}|${CLEAN_NAME}|${CUR_MAG}|${EXISTING_AF}|${EXISTING_ZOOM}|${PAN_MS}|${TILT_MS}|${FOCUS_MS}"
 		printf '%s\n' "$bh" > "$BOOT_HOME_FILE"
+		if wget -q -T 3 -O "${HOME_REF_FILE}.tmp" "http://127.0.0.1/image.jpg" 2>/dev/null && [ -s "${HOME_REF_FILE}.tmp" ]; then
+			mv "${HOME_REF_FILE}.tmp" "$HOME_REF_FILE"
+		else
+			rm -f "${HOME_REF_FILE}.tmp"
+		fi
 		emit_list "Home set to '${CLEAN_NAME}' (#${bh} at Pan ${PAN_MS}ms, Tilt ${TILT_MS}ms, Zoom ${CUR_MAG:-unknown}x)"
 		;;
 
@@ -557,7 +1018,9 @@ EOF
 			case "$ppan" in ''|*[!0-9-]*) ppan=0 ;; esac
 			case "$ptilt" in ''|*[!0-9-]*) ptilt=0 ;; esac
 			case "$pfocus" in ''|*[!0-9-]*) pfocus="" ;; esac
-			ptz_read_pos
+			ptz_read_limits
+			[ "$POS_TRUSTED" = "0" ] && { echo '{"ok":false,"error":"Position unknown since preset/raw move; Sync or Set Origin first"}'; exit 0; }
+			ptz_read_pos || { echo '{"ok":false,"error":"Failed to read current position"}'; exit 0; }
 			DPAN=$((ppan - PAN_MS))
 			DTILT=$((ptilt - TILT_MS))
 			DFOCUS=""
@@ -580,6 +1043,22 @@ EOF
 			fi
 		else
 			echo '{"ok":false,"error":"Preset not found"}'
+		fi
+		;;
+
+	capture_home_ref|capture_ref)
+		ptz_read_pos
+		CUR_MAG=$(get_current_mag)
+		_rf=$(ref_file_for "$REF_KEY")
+		_rlabel="Home"
+		[ "$REF_KEY" = "bl" ] && _rlabel="Bottom-Left"
+		[ "$REF_KEY" = "tr" ] && _rlabel="Top-Right"
+		if wget -q -T 5 -O "${_rf}.tmp" "http://127.0.0.1/image.jpg" 2>/dev/null && [ -s "${_rf}.tmp" ]; then
+			mv "${_rf}.tmp" "$_rf"
+			emit_list "Captured ${_rlabel} alignment snapshot (Pan ${PAN_MS}ms, Tilt ${TILT_MS}ms, Zoom ${CUR_MAG:-1.0}x)"
+		else
+			rm -f "${_rf}.tmp"
+			echo '{"ok":false,"error":"Snapshot capture failed"}'
 		fi
 		;;
 
@@ -629,24 +1108,45 @@ EOF
 		;;
 
 	pos)
+		if [ -x /usr/bin/motorsctl ] && [ -S "$MOTORSD_SOCK" ]; then
+			_mst=$(/usr/bin/motorsctl --socket "$MOTORSD_SOCK" '{"version":1,"id":"p","op":"status"}' 2>/dev/null)
+			if [ -n "$_mst" ]; then
+				_mp=$(printf '%s' "$_mst" | sed -n 's/.*"pan_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
+				_mt=$(printf '%s' "$_mst" | sed -n 's/.*"tilt_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
+				_mf=$(printf '%s' "$_mst" | sed -n 's/.*"focus_ms":[[:space:]]*\([-0-9]*\).*/\1/p')
+				_mm=$(printf '%s' "$_mst" | sed -n 's/.*"moving_axes":[[:space:]]*\([0-9]*\).*/\1/p')
+				_mz=$(printf '%s' "$_mst" | sed -n 's/.*"zoom_magnification":[[:space:]]*\([0-9.]*\).*/\1/p')
+				if [ -n "$_mp" ] && [ -n "$_mt" ]; then
+					_mv=0; [ -n "$_mm" ] && [ "$_mm" -ne 0 ] 2>/dev/null && _mv=1
+					printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":0,"dt":0,"live_source":"motorsd","current_mag":%s}\n' \
+						"$_mp" "$_mt" "${_mf:-0}" "$_mv" "${_mz:-null}"
+					exit 0
+				fi
+			fi
+		fi
 		ptz_read_live_pos
 		cur_mag=$(get_current_mag)
-		printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":%s,"dt":%s,"current_mag":%s}\n' \
+		printf '{"ok":true,"pan_ms":%s,"tilt_ms":%s,"focus_ms":%s,"moving":%s,"dp":%s,"dt":%s,"live_source":"file","current_mag":%s}\n' \
 			"$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$LIVE_MOVING" "$LIVE_DP" "$LIVE_DT" "${cur_mag:-null}"
 		;;
 
 	track)
-		ptz_read_pos
 		case "$IN_PAN" in ''|*[!0-9-]*) IN_PAN=0 ;; esac
 		case "$IN_TILT" in ''|*[!0-9-]*) IN_TILT=0 ;; esac
 		case "$IN_FOCUS" in ''|*[!0-9-]*) IN_FOCUS=0 ;; esac
-		PAN_MS=$((PAN_MS + IN_PAN))
-		TILT_MS=$((TILT_MS + IN_TILT))
-		FOCUS_MS=$((FOCUS_MS + IN_FOCUS))
 		[ "$IN_FOCUS" -ne 0 ] 2>/dev/null && ptz_af_track_focus "$IN_FOCUS"
-		# persist=1 is the page leaving with a move not yet committed: the
-		# last delta and the flash copy in one request, in that order.
-		ptz_write_pos "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$PERSIST"
+		if [ -S "$MOTORSD_SOCK" ]; then
+			ptz_read_pos
+			[ "$PERSIST" = "1" ] && ptz_persist_pos
+		else
+			ptz_read_pos
+			PAN_MS=$((PAN_MS + IN_PAN))
+			TILT_MS=$((TILT_MS + IN_TILT))
+			FOCUS_MS=$((FOCUS_MS + IN_FOCUS))
+			# persist=1 is the page leaving with a move not yet committed: the
+			# last delta and the flash copy in one request, in that order.
+			ptz_write_pos "$PAN_MS" "$TILT_MS" "$FOCUS_MS" "$PERSIST"
+		fi
 		emit_list ""
 		;;
 
