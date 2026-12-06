@@ -15,9 +15,12 @@
 //
 //   1. Groups are the schema's x-groups manifest, kept to the sections the
 //      schema actually carries. A section in no group is on no leaf (#176).
-//   2. The first group with any `x-live` key OWNS the Live leaf, and those
-//      keys — from every section of that group — are LIFTED onto it, beside
-//      the picture. That set is the only thing the flag decides. The flag
+//   2. The first group x-groups names — the picture group — OWNS the Live
+//      leaf, and only while it has an `x-live` key; otherwise there is no
+//      Live leaf, and no other group takes it (#781). The owner's live keys
+//      — from every section of that group — are LIFTED onto it, beside the
+//      picture. Live keys of every other group stay on their own sections.
+//      That set is the only thing the flag decides. The flag
 //      itself is the daemon's word for "a save applies this without a
 //      rebuild", and majestic puts it on every key it can apply that way; a
 //      bitrate and the overlay's placement carry it and are drawn on their own
