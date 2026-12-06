@@ -682,6 +682,76 @@ function runRest() {
 		check('pad 0 is a pad here too', raised({ irCutPin1: 0 }) === false);
 	}
 
+	group('a filter the motor chip moves is a driven one (OpenIPC/majestic#405)');
+	{
+		// The Reolink E340's pan/tilt chip drives its IR-cut coil, and the
+		// camera moves it there at each switch of day and night. No pin says
+		// so; the motor driver's capability line does, with " ircut=night".
+		const LINE = 'actuator=ms32006 pulse=500 state=ready verbs=up,down,left,right,stop,day,night ' +
+			'speeds=1-100 steps=1 ircut=night position=1 presets=1-32';
+		const PELCO = 'actuator=pelco-d port=/dev/ttyAMA0 speed=9600 addr=1 pulse=500 ' +
+			'state=ready verbs=up,down,left,right,tele,wide,near,far,stop,day,night';
+		const ids = (nm, caps, sample, pic) =>
+			ic.diagnose(nm, sample || null, null, pic || null, null, caps).map(f => f.id);
+		check('the token is read as a whole word',
+			ic.motorDriven(LINE) && ic.motorDriven('ircut=night') &&
+			!ic.motorDriven('xircut=night') && !ic.motorDriven('ircut=nightly') &&
+			!ic.motorDriven('ircut=day'));
+		check('nothing but a string is a line', !ic.motorDriven(null) &&
+			!ic.motorDriven(undefined) && !ic.motorDriven(''));
+		// day and night on the line are not the token: a Pelco lens carries
+		// them as aux commands to its MCU, which may move no filter at all.
+		check('day and night among the verbs are not the token', !ic.motorDriven(PELCO));
+		check('with the token, no pins is not "cannot move"',
+			!ids({}, LINE).includes('no-pins'), JSON.stringify(ids({}, LINE)));
+		check('nor is the closing coil alone',
+			!ids({ irCutPin2: 10 }, LINE).includes('no-pins'));
+		check('a Pelco line still gets the finding',
+			ids({}, PELCO)[0] === 'no-pins');
+		check('so does a camera that said it has no motor driver',
+			ids({}, '')[0] === 'no-pins');
+		check('a camera not yet asked is not accused',
+			!ids({}, null).includes('no-pins'));
+		check('and left out, the pins decide as before', ids({}, undefined)[0] === 'no-pins');
+		check('one coil is a pad fact: no single-coil observation for the motor',
+			!ids({}, LINE).includes('single-coil'));
+		check('nor a parked-pins sentence about pins nobody set',
+			!ids({ irCut: 'off' }, LINE).includes('ircut-parked'));
+
+		// The picture checks keep working: the filter is driven, so a picture
+		// that looks open in daylight is a reason to look.
+		const day = { night: 0, ircut: 0 };
+		const open = { look: 'open', streak: ic.PIC_STREAK };
+		const pic = ic.diagnose({}, day, null, open, null, LINE)
+			.filter(f => f.id === 'picture-open')[0];
+		check('an open-looking picture is still reported', !!pic,
+			JSON.stringify(ids({}, LINE, day, open)));
+		check('without sending anyone to a test that pulses pads it has not got',
+			pic && !/run the IR-cut test/.test(pic.detail) && /night and back/.test(pic.detail),
+			pic && pic.detail);
+		const manualPic = ic.diagnose({ irCut: 'manual' }, day, null, open, null, LINE)
+			.filter(f => f.id === 'picture-open')[0];
+		check('a filter set not to follow day and night is not sent to switch them',
+			manualPic && !/night and back/.test(manualPic.detail), manualPic && manualPic.detail);
+		check('and not before the line is in: no pins, no claim that they are set',
+			!ids({}, null, day, open).includes('picture-open'));
+		// Driven, so the rest of the table applies: dusk does not move a
+		// filter whose camera is switched by hand.
+		check('the manual-only observation applies',
+			ids({ lightMonitor: false }, LINE).includes('manual-only'));
+		check('and the opening pin, where there is one, still decides alone',
+			ids({ irCutPin1: 11 }, LINE).includes('single-coil'));
+	}
+
+	group('motorLine: what a reply says about the motor driver');
+	{
+		check('a 200 is the line', ic.motorLine(200, 'a=b ircut=night') === 'a=b ircut=night');
+		check('404 is a camera with no motor', ic.motorLine(404, 'x') === '');
+		check('503 is a camera with no driver loaded', ic.motorLine(503, 'x') === '');
+		check('anything else is not knowing', ic.motorLine(500, 'x') === null &&
+			ic.motorLine(0, '') === null && ic.motorLine(200, undefined) === null);
+	}
+
 	group('diagnose: a switch that is doing nothing says so');
 	{
 		const both = ic.diagnose(
