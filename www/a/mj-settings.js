@@ -2003,6 +2003,15 @@
 			// wrapper, because the group is a flex row of input+label pairs.
 			one('toggle-white', ICON.lamp, 'White', 'mj-hrt-amber')
 				.replace('<label ', '<label hidden ') +
+			// The dimmable lamp's brightness, held from here while the page is
+			// open (wireRuntime). Hidden until the config names a PWM lamp.
+			'<span class="mj-hrt-dim" id="mj-lamp-dim" hidden>' +
+			'<input type="range" id="lamp-duty" min="0" max="100" step="1"' +
+			' aria-label="Lamp brightness, percent">' +
+			'<output for="lamp-duty" id="lamp-duty-out"></output>' +
+			'<button type="button" class="mj-hrt-auto" id="lamp-duty-auto"' +
+			' aria-pressed="true">Auto</button>' +
+			'</span>' +
 			'</span>' +
 			// A sentence in a bar that cannot wrap: on the picture it truncates
 			// with the title carrying the rest, and below md dockRuntime moves
@@ -2345,6 +2354,11 @@
 	// that page did: the light monitor owns all three while it is active, and
 	// IR cut / light need their pins configured. State comes from the metrics
 	// endpoint because these are runtime facts, not config values.
+	// The lamp dimmer's state (wireRuntime): a request in flight, the value
+	// waiting behind it, a drag under way, a hold this page made, and the one
+	// pagehide handler that gives that hold back.
+	let dutySending = false, dutyNext = null, dutyDragging = false;
+	let dutyMine = false, dutyLeaveArmed = false;
 	function wireRuntime(root) {
 		const byId = id => root.querySelector('#' + id);
 		const lbl = id => root.querySelector('label[for="' + id + '"]');
@@ -2383,6 +2397,22 @@
 		// the whole point of that mode.
 		const ircutFollows = ircutMode === 'auto';
 		const lightFollows = lightMode === 'auto';
+		// The night illuminator on a PWM channel is wired as surely as one on
+		// backlightPin: the Lamp switch moves it, and with nothing on
+		// backlightPin it used to read "Nothing is connected" and stay dead.
+		const irPwm = pwmSet(getDotted(state.config, 'nightMode.irLightPwmChannel'));
+		const lampWired = active(getDotted(state.config, 'nightMode.backlightPin')) || irPwm;
+		// A brightness to set: the night's lamp on a PWM channel, and the
+		// camera light not parked.
+		// Taken now, as the switches are: dockRuntime moves the group out of
+		// `root` when the bar is too narrow, and a lookup made later finds
+		// nothing.
+		const dim = byId('mj-lamp-dim');
+		const dutyRange = byId('lamp-duty'), dutyOut = byId('lamp-duty-out');
+		const dutyAuto = byId('lamp-duty-auto');
+		const dimmable = !!dim && lightMode !== 'off' && (irPwm
+			|| pwmSet(getDotted(state.config, 'nightMode.whiteLightPwmChannel')));
+		if (dim) dim.hidden = !dimmable;
 
 		// The monitor drives what it drives, and that is no longer always all
 		// three. Where it has everything, three dead switches say less than
@@ -2411,8 +2441,15 @@
 			// sentence above replaced.
 			if (ircutMode !== 'manual' && lightMode !== 'manual' && !whiteManual) {
 				const grp = root.querySelector('.mj-hud-rt');
-				if (grp) grp.hidden = true;
-				return;
+				// The dimmer is not the monitor's: it holds a brightness over
+				// whatever the monitor decides. Where it is the one live
+				// control, the group stays for it and the dead switches go.
+				if (!dimmable) {
+					if (grp) grp.hidden = true;
+					return;
+				}
+				['toggle-night', 'toggle-ircut', 'toggle-light', 'toggle-white']
+					.forEach(id => { if (lbl(id)) lbl(id).hidden = true; });
 			}
 		}
 
@@ -2431,8 +2468,7 @@
 		night.disabled = monNight;
 		ircut.disabled = monIrcut || ircutParked ||
 			!active(getDotted(state.config, 'nightMode.irCutPin1'));
-		light.disabled = monLight || lightParked ||
-			!active(getDotted(state.config, 'nightMode.backlightPin'));
+		light.disabled = monLight || lightParked || !lampWired;
 		// A control that cannot work should say which pin is missing — or that
 		// the actuator is deliberately parked, or that the monitor has it —
 		// rather than just refusing.
@@ -2510,6 +2546,7 @@
 						el2.checked = seen[n] > 0;
 						if (el2 === white) whiteSeen = el2.checked;
 					});
+					if (dimmable && !dutyBusy()) showDuty(dutyReading(seen));
 				})
 				.catch(() => {});
 		};
@@ -2555,6 +2592,91 @@
 				})
 				.catch(undo);
 		});
+		if (dimmable) wireDuty();
+
+		// The lamp's brightness. Moving the slider holds the lamp at that
+		// brightness (/night/duty/<pct>) over whatever the camera would choose,
+		// day or night, until Auto gives it back (/night/duty/auto). A hold is a
+		// thing to set while watching the picture, so this page gives back a
+		// hold it made when it is left: one forgotten in a closed tab would keep
+		// an illuminator lit by day.
+		function dutyBusy() { return dutySending || dutyDragging; }
+		function showDuty(r) {
+			if (!r || !dutyRange) return;
+			dutyRange.value = String(r.pct);
+			if (dutyOut) dutyOut.textContent = r.pct + '%';
+			if (dutyAuto) dutyAuto.setAttribute('aria-pressed', r.held ? 'false' : 'true');
+			dim.classList.toggle('mj-hrt-held', r.held);
+		}
+		function wireDuty() {
+			const range = dutyRange, auto = dutyAuto, out = dutyOut;
+			dim.title = 'Lamp brightness. Moving it holds the lamp there, day or '
+				+ 'night, while this page is open; Auto gives it back to the camera.';
+			// One request in flight, and the newest value after it: a drag
+			// fires dozens of inputs, and each is a hardware write.
+			const send = (v) => {
+				if (dutySending) { dutyNext = v; return; }
+				dutySending = true;
+				apiFetch('/night/duty/' + v, { method: 'POST', credentials: 'same-origin' })
+					.then(r => (r.ok ? r.text() : Promise.reject(r.status)))
+					.then(t => {
+						const got = parseInt(t, 10);
+						if (v === 'auto') {
+							dutyMine = false;
+						} else if (got >= 0) {
+							dutyMine = true;
+							if (dutyNext == null) showDuty({ held: true, pct: got });
+						} else {
+							// -1: the camera has no dimmable lamp running.
+							dim.title = 'The camera has no dimmable lamp running: the '
+								+ 'camera light is off, or its PWM channel did not come up.';
+						}
+					})
+					.catch(() => {})
+					.then(() => {
+						dutySending = false;
+						if (dutyNext != null) {
+							const n = dutyNext;
+							dutyNext = null;
+							send(n);
+						} else readGauges();
+					});
+			};
+			range.addEventListener('pointerdown', () => { dutyDragging = true; });
+			const drop = () => { dutyDragging = false; };
+			range.addEventListener('pointerup', drop);
+			range.addEventListener('pointercancel', drop);
+			range.addEventListener('input', () => {
+				if (out) out.textContent = range.value + '%';
+				send(range.value);
+			});
+			auto.addEventListener('click', () => send('auto'));
+			if (!dutyLeaveArmed) {
+				dutyLeaveArmed = true;
+				window.addEventListener('pagehide', () => {
+					if (!dutyMine) return;
+					dutyMine = false;
+					try {
+						fetch('/night/duty/auto', {
+							method: 'POST', credentials: 'same-origin', keepalive: true,
+						});
+					} catch (e) { /* the page is going; nothing to report it to */ }
+				});
+			}
+		}
+	}
+
+	// What the camera says the lamp's brightness is, from the night gauges:
+	// held (night_light_hold, present only while something holds the lamp)
+	// or the camera's own choice (night_light_duty), or null where it reports
+	// neither -- no reading, which must not move the slider to 0.
+	function dutyReading(seen) {
+		const ok = n => n in seen && !isNaN(seen[n]);
+		if (ok('night_light_hold') && seen.night_light_hold >= 0)
+			return { held: true, pct: seen.night_light_hold };
+		if (ok('night_light_duty'))
+			return { held: false, pct: seen.night_light_duty };
+		return null;
 	}
 
 	// Hold to compare: post the schema defaults while the button is held, then

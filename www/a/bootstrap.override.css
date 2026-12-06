@@ -2590,6 +2590,60 @@ button.mj-osd-chip,
 	box-shadow: 0 0 8px var(--bs-warning);
 }
 
+/* The lamp's brightness beside its switches: a slider, the percent it reads,
+   and Auto, lit while the camera chooses. Held, the readout turns amber, the
+   lamp's colour, so a brightness pinned from here is told apart from the
+   camera's own at a glance. */
+.mj-hrt-dim {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
+	padding: 0 0.5rem;
+	color: #b9bec9;
+	font-size: 0.6875rem;
+	font-weight: 600;
+}
+
+.mj-hrt-dim[hidden] {
+	display: none;
+}
+
+.mj-hrt-dim input[type="range"] {
+	width: 6rem;
+	accent-color: var(--bs-warning);
+}
+
+.mj-hrt-dim output {
+	min-width: 2.6rem;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+.mj-hrt-dim.mj-hrt-held output {
+	color: var(--bs-warning);
+}
+
+.mj-hrt-auto {
+	padding: 0.3rem 0.6rem;
+	border: 0;
+	border-radius: var(--bs-border-radius-sm);
+	background: transparent;
+	color: inherit;
+	font: inherit;
+	letter-spacing: 0.06em;
+	text-transform: uppercase;
+}
+
+.mj-hrt-auto:hover {
+	background: rgba(255, 255, 255, 0.07);
+	color: #fff;
+}
+
+.mj-hrt-auto[aria-pressed="true"] {
+	background: rgba(255, 255, 255, 0.1);
+	color: #fff;
+}
+
 .mj-hud-btn {
 	display: inline-flex;
 	align-items: center;
@@ -2722,6 +2776,28 @@ button.mj-osd-chip,
 	justify-content: center;
 	min-height: 2.75rem;
 	color: var(--bs-secondary-color);
+}
+
+/* Docked, the dimmer is a row of its own and the slider takes what is left of
+   it: a thumb-sized track rather than the bar's 6rem. */
+.mj-live-rt-mount .mj-hrt-dim {
+	flex: 1 1 100%;
+	grid-column: 1 / -1;
+	min-height: 2.75rem;
+	padding: 0 0.75rem;
+	color: var(--bs-secondary-color);
+}
+
+.mj-live-rt-mount .mj-hrt-dim input[type="range"] {
+	flex: 1 1 auto;
+	width: auto;
+	min-width: 0;
+}
+
+.mj-live-rt-mount .mj-hrt-auto:hover,
+.mj-live-rt-mount .mj-hrt-auto[aria-pressed="true"] {
+	background: rgba(var(--bs-body-color-rgb), 0.1);
+	color: var(--bs-body-color);
 }
 
 .mj-live-rt-mount .mj-hrt:hover {
