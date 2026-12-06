@@ -15,9 +15,12 @@
 //
 //   1. Groups are the schema's x-groups manifest, kept to the sections the
 //      schema actually carries. A section in no group is on no leaf (#176).
-//   2. The first group with any `x-live` key OWNS the Live leaf, and those
-//      keys — from every section of that group — are LIFTED onto it, beside
-//      the picture. That set is the only thing the flag decides. The flag
+//   2. The first group x-groups names — the picture group — OWNS the Live
+//      leaf, and only while it has an `x-live` key; otherwise there is no
+//      Live leaf, and no other group takes it (#781). The owner's live keys
+//      — from every section of that group — are LIFTED onto it, beside the
+//      picture. Live keys of every other group stay on their own sections.
+//      That set is the only thing the flag decides. The flag
 //      itself is the daemon's word for "a save applies this without a
 //      rebuild", and majestic puts it on every key it can apply that way; a
 //      bitrate and the overlay's placement carry it and are drawn on their own
@@ -158,10 +161,20 @@
 			return out;
 		}
 
-		// Only the first such group owns the leaf: the tree keys on section id,
-		// and two "Picture" entries would collide.
+		// The leaf is the picture's: it belongs to the first group x-groups
+		// names, and to that group only while something in it is live. It
+		// used to go to the first group with ANY live key, so a camera whose
+		// picture group had none -- an NT98566 before its ISP controls were
+		// live -- handed the leaf to Video & Audio, and the microphone volume
+		// left the Audio page and its Soundcheck for the Picture tab (#781).
+		// Another group's live keys stay on their own pages, which is where
+		// the placement rule draws a live key outside the owner anyway.
 		function owner() {
-			return memo('\0owner', () => groups().find(g => groupLiveFields(g).length) || null);
+			return memo('\0owner', () => {
+				const first = ((schema && schema['x-groups']) || [])[0];
+				const g = first && groups().find(x => x.id === first.id);
+				return g && groupLiveFields(g).length ? g : null;
+			});
 		}
 
 		// Rule 3's press-applied keys: the described choices among the
