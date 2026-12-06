@@ -310,21 +310,34 @@ group('a section that is entirely live is absorbed, not left as an empty leaf');
 	everyKeyOnce('all live', t, s);
 }
 
-group('the Live leaf goes to the first group with a live key');
+group('with nothing live in the picture group there is no Live leaf, whatever else is live');
 {
+	// #781: an NT98566 before its ISP controls were live flagged only the
+	// microphone volume, and the leaf went to Video & Audio -- taking the
+	// volume off the Audio page and its Soundcheck.
 	const s = clone(SCHEMA);
 	for (const sub of Object.values(s.properties.image.properties)) delete sub['x-live'];
+	for (const sub of Object.values(s.properties.isp.properties)) delete sub['x-live'];
+	s.properties.audio.properties.volume['x-live'] = true;
 	const t = build(s);
-	check('the video group owns it now', t.owner() && t.owner().id === 'video');
-	check('the bitrates are lifted', t.lifted().has('video0.bitrate') && t.lifted().has('video1.bitrate'));
-	// Every live key of the owner group is lifted, the overlay's placement
-	// included: the rule is the group's, not the key's. On a build shaped like
-	// this the deck would draw a bitrate beside the picture, which is the case
-	// for majestic to flag only what /api/v1/image previews as live.
-	check('the overlay keys go with them', t.lifted().has('osd.anchor'));
-	check('video0 keeps its page: one of many is a minority', leaves(t).includes('video0') && !t.absorbed('video0'));
+	check('no group owns it', t.owner() === null);
+	check('no Live leaf', !leaves(t).includes('live'));
+	check('the microphone volume stays on Audio', leafOf(t, 'audio.volume').join() === 'audio');
+	check('the bitrates stay on their stream pages',
+		leafOf(t, 'video0.bitrate').join() === 'video0' && leafOf(t, 'video1.bitrate').join() === 'video1');
+	check('the overlay keys stay on the OSD leaf', leafOf(t, 'osd.anchor').join() === 'osd');
 	check('image is an ordinary leaf', leaves(t).includes('image') && t.leafFields('image').length === 8);
-	everyKeyOnce('video owns live', t, s);
+	everyKeyOnce('picture group not live', t, s);
+}
+
+group('with the picture group live, a live key elsewhere still stays on its page');
+{
+	const s = clone(SCHEMA);
+	s.properties.audio.properties.volume['x-live'] = true;
+	const t = build(s);
+	check('the image group owns the Live leaf', t.owner() && t.owner().id === 'image');
+	check('the microphone volume is on Audio', leafOf(t, 'audio.volume').join() === 'audio');
+	everyKeyOnce('audio live beside image', t, s);
 }
 
 group('an excluded key is drawn nowhere, lifted or not');

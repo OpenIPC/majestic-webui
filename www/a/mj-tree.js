@@ -158,10 +158,20 @@
 			return out;
 		}
 
-		// Only the first such group owns the leaf: the tree keys on section id,
-		// and two "Picture" entries would collide.
+		// The leaf is the picture's: it belongs to the first group x-groups
+		// names, and to that group only while something in it is live. It
+		// used to go to the first group with ANY live key, so a camera whose
+		// picture group had none -- an NT98566 before its ISP controls were
+		// live -- handed the leaf to Video & Audio, and the microphone volume
+		// left the Audio page and its Soundcheck for the Picture tab (#781).
+		// Another group's live keys stay on their own pages, which is where
+		// the placement rule draws a live key outside the owner anyway.
 		function owner() {
-			return memo('\0owner', () => groups().find(g => groupLiveFields(g).length) || null);
+			return memo('\0owner', () => {
+				const first = ((schema && schema['x-groups']) || [])[0];
+				const g = first && groups().find(x => x.id === first.id);
+				return g && groupLiveFields(g).length ? g : null;
+			});
 		}
 
 		// Rule 3's press-applied keys: the described choices among the
