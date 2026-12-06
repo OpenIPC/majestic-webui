@@ -2355,10 +2355,9 @@
 	// IR cut / light need their pins configured. State comes from the metrics
 	// endpoint because these are runtime facts, not config values.
 	// The lamp dimmer's state (wireRuntime): a request in flight, the value
-	// waiting behind it, a drag under way, a hold this page made, and the one
-	// pagehide handler that gives that hold back.
+	// waiting behind it, a drag under way, and a hold this page made.
 	let dutySending = false, dutyNext = null, dutyDragging = false;
-	let dutyMine = false, dutyLeaveArmed = false;
+	let dutyMine = false;
 	function wireRuntime(root) {
 		const byId = id => root.querySelector('#' + id);
 		const lbl = id => root.querySelector('label[for="' + id + '"]');
@@ -2612,9 +2611,22 @@
 			const range = dutyRange, auto = dutyAuto, out = dutyOut;
 			dim.title = 'Lamp brightness. Moving it holds the lamp there, day or '
 				+ 'night, while this page is open; Auto gives it back to the camera.';
+			// Set once the view is going: nothing queued may go out after it.
+			let gone = false;
+			// The view went with a write on the wire: give the hold back when
+			// that write is answered, so the release is the last request.
+			let releaseAfter = false;
+			const giveBack = (keepalive) => {
+				try {
+					fetch('/night/duty/auto', {
+						method: 'POST', credentials: 'same-origin', keepalive: keepalive,
+					}).catch(() => {});
+				} catch (e) { /* the page is going; nothing to report it to */ }
+			};
 			// One request in flight, and the newest value after it: a drag
 			// fires dozens of inputs, and each is a hardware write.
 			const send = (v) => {
+				if (gone) return;
 				// The page owns a hold from the moment it asks for one, not
 				// from the answer: left with the first request still in
 				// flight, it must still give the hold back.
@@ -2628,7 +2640,7 @@
 						if (v === 'auto') {
 							if (dutyNext == null) dutyMine = false;
 						} else if (got >= 0) {
-							if (dutyNext == null) showDuty({ held: true, pct: got });
+							if (dutyNext == null && !gone) showDuty({ held: true, pct: got });
 						} else {
 							// -1: the camera has no dimmable lamp running.
 							dim.title = 'The camera has no dimmable lamp running: the '
@@ -2638,12 +2650,27 @@
 					.catch(() => {})
 					.then(() => {
 						dutySending = false;
-						if (dutyNext != null) {
+						if (releaseAfter) {
+							releaseAfter = false;
+							giveBack(false);
+						} else if (dutyNext != null) {
 							const n = dutyNext;
 							dutyNext = null;
 							send(n);
-						} else readGauges();
+						} else if (!gone) readGauges();
 					});
+			};
+			// Leaving: the queue is dropped first, so no value behind a write
+			// already on the wire can follow the release out and hold the lamp
+			// again. A view torn down with the page still alive waits for that
+			// write; a page going away cannot wait, and sends at once.
+			const release = (pageGoing) => {
+				gone = true;
+				dutyNext = null;
+				if (!dutyMine) return;
+				dutyMine = false;
+				if (dutySending && !pageGoing) releaseAfter = true;
+				else giveBack(pageGoing);
 			};
 			range.addEventListener('pointerdown', () => { dutyDragging = true; });
 			const drop = () => { dutyDragging = false; };
@@ -2654,30 +2681,43 @@
 				send(range.value);
 			});
 			auto.addEventListener('click', () => send('auto'));
-			if (!dutyLeaveArmed) {
-				dutyLeaveArmed = true;
-				window.addEventListener('pagehide', () => {
-					if (!dutyMine) return;
-					dutyMine = false;
-					try {
-						fetch('/night/duty/auto', {
-							method: 'POST', credentials: 'same-origin', keepalive: true,
-						});
-					} catch (e) { /* the page is going; nothing to report it to */ }
-				});
-			}
+
+			// The camera dims the lamp itself, and another viewer can hold it,
+			// so the reading is refreshed while the view is up -- not while a
+			// drag or a write is under way, and not in a hidden tab.
+			const tick = setInterval(() => {
+				if (!dutyBusy() && !document.hidden) readGauges();
+			}, 5000);
+			const onHide = () => release(true);
+			// Back to a page the browser kept: the hold it had was given back
+			// on the way out, so the controls take the camera's word again.
+			const onShow = (e) => {
+				if (!e.persisted) return;
+				gone = false;
+				readGauges();
+			};
+			window.addEventListener('pagehide', onHide);
+			window.addEventListener('pageshow', onShow);
+			state.liveCleanup.push(() => {
+				clearInterval(tick);
+				window.removeEventListener('pagehide', onHide);
+				window.removeEventListener('pageshow', onShow);
+				release(false);
+			});
 		}
 	}
 
 	// What the camera says the lamp's brightness is, from the night gauges:
 	// held (night_light_hold, present only while something holds the lamp)
 	// or the camera's own choice (night_light_duty), or null where it reports
-	// neither -- no reading, which must not move the slider to 0.
+	// neither, or a duty outside 0..100 -- no reading, which must not move
+	// the slider.
 	function dutyReading(seen) {
 		const ok = n => n in seen && !isNaN(seen[n]);
 		if (ok('night_light_hold') && seen.night_light_hold >= 0)
 			return { held: true, pct: seen.night_light_hold };
-		if (ok('night_light_duty'))
+		if (ok('night_light_duty') && seen.night_light_duty >= 0 &&
+			seen.night_light_duty <= 100)
 			return { held: false, pct: seen.night_light_duty };
 		return null;
 	}

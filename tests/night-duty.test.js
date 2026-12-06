@@ -44,6 +44,8 @@ group('no reading moves nothing');
 	check('no gauges at all', dutyReading({}) === null);
 	check('a gauge that did not parse', dutyReading({ night_light_duty: NaN }) === null);
 	check('only the other night gauges', dutyReading({ night_enabled: 1, light_enabled: 1 }) === null);
+	check('a duty of -1 is no reading', dutyReading({ night_light_duty: -1 }) === null);
+	check('nor one past 100', dutyReading({ night_light_duty: 101 }) === null);
 }
 
 done();
