@@ -2402,14 +2402,14 @@
 		// backlightPin it used to read "Nothing is connected" and stay dead.
 		const irPwm = pwmSet(getDotted(state.config, 'nightMode.irLightPwmChannel'));
 		const lampWired = active(getDotted(state.config, 'nightMode.backlightPin')) || irPwm;
-		// A brightness to set: the night's lamp on a PWM channel, and the
-		// camera light not parked.
 		// Taken now, as the switches are: dockRuntime moves the group out of
 		// `root` when the bar is too narrow, and a lookup made later finds
 		// nothing.
 		const dim = byId('mj-lamp-dim');
 		const dutyRange = byId('lamp-duty'), dutyOut = byId('lamp-duty-out');
 		const dutyAuto = byId('lamp-duty-auto');
+		// A brightness to set: the night's lamp on a PWM channel, and the
+		// camera light not parked.
 		const dimmable = !!dim && lightMode !== 'off' && (irPwm
 			|| pwmSet(getDotted(state.config, 'nightMode.whiteLightPwmChannel')));
 		if (dim) dim.hidden = !dimmable;
@@ -2615,6 +2615,10 @@
 			// One request in flight, and the newest value after it: a drag
 			// fires dozens of inputs, and each is a hardware write.
 			const send = (v) => {
+				// The page owns a hold from the moment it asks for one, not
+				// from the answer: left with the first request still in
+				// flight, it must still give the hold back.
+				if (v !== 'auto') dutyMine = true;
 				if (dutySending) { dutyNext = v; return; }
 				dutySending = true;
 				apiFetch('/night/duty/' + v, { method: 'POST', credentials: 'same-origin' })
@@ -2622,9 +2626,8 @@
 					.then(t => {
 						const got = parseInt(t, 10);
 						if (v === 'auto') {
-							dutyMine = false;
+							if (dutyNext == null) dutyMine = false;
 						} else if (got >= 0) {
-							dutyMine = true;
 							if (dutyNext == null) showDuty({ held: true, pct: got });
 						} else {
 							// -1: the camera has no dimmable lamp running.
