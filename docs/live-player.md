@@ -387,6 +387,23 @@ time-counted bounds enforced by `motorsd` (which drift if the head slips
 mechanically), so the **Limits** HUD is only offered when `motorsd` reports
 `limits_supported: true`.
 
+**Calibrate** sits under the presets, for a stepper head with no position
+sensor (the Reolink E340's MS32006): it knows where it is only by counting
+steps, and the count drifts with every missed one. Driving into both mechanical
+stops puts it right (OpenIPC/majestic#414). The button shows only where
+`GET /ptz` carries ` calibrate=1`. A press asks first, since the head swings
+through its whole travel for about half a minute, then sends
+`POST /ptz?move=calibrate`; the reply `calibrating` means the head has taken
+it. While the line carries ` calibrating=1` the button reads *Calibrating…*,
+the arrows are disabled and the page sends no pan or tilt (the head refuses
+one then, and the pad would read the refusal as a motor nobody drives), and
+the line is asked again every two seconds until the word is gone. The same
+word marks a calibration the head began by itself, at start-up or after
+enough travel, so a page opened mid-way shows it as well. A stop is still
+sent on a release: it does not cancel a calibration an operator asked for.
+Where the head calibrates by itself, and after how much travel, is the
+head's board file, not a setting here.
+
 To render either pad without hardware: set the env vars, `touch`+`chmod +x` a
 fake binary for the stepped backends, then remove `/tmp/webui/sysinfo.txt`.
 

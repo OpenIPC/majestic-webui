@@ -40,4 +40,22 @@ eq('a rename replaces that row and keeps the rest as they are',
 eq('a rename of a number with no row adds one', JSON.parse(P.renamed({}, 3, 'Yard')), { ptz: { presets: [{ number: 3, name: 'Yard' }] } });
 eq('an empty name is the number\'s', JSON.parse(P.renamed({}, 3, '  ')).ptz.presets[0].name, 'Preset 3');
 
+// Calibration (OpenIPC/majestic#414): offered where the head says it can, busy
+// while it says one runs, whoever started it.
+const HEAD = 'actuator=ms32006 pulse=500 state=ready verbs=up,down,left,right,stop,day,night steps=1 position=1 presets=1-32';
+eq('a head that can calibrate shows the button', P.calibrateView(HEAD + ' calibrate=1'), { show: true, running: false });
+eq('no token: no button', P.calibrateView(HEAD), { show: false, running: false });
+eq('a word ending in calibrate=1 is not the token', P.calibrateView(HEAD + ' xcalibrate=1'), { show: false, running: false });
+eq('nor is another value', P.calibrateView(HEAD + ' calibrate=0'), { show: false, running: false });
+eq('running, and said so', P.calibrateView(HEAD + ' calibrate=1 calibrating=1'), { show: true, running: true });
+eq('a calibration the head began by itself shows as running too',
+	P.calibrateView(HEAD + ' calibrating=1'), { show: true, running: true });
+eq('no answer: nothing', P.calibrateView(undefined), { show: false, running: false });
+eq('the verb', P.CALIBRATE, '/ptz?move=calibrate');
+eq('"calibrating" is a head on its way', P.calibrateReply('calibrating\n'), 'started');
+eq('"unavailable" is a motor not driven', P.calibrateReply('unavailable'), 'unavailable');
+eq('a bodyless 200 is not a calibration', P.calibrateReply(''), 'refused');
+eq('nor is a move\'s answer', P.calibrateReply('moving up'), 'refused');
+eq('nor no body at all', P.calibrateReply(undefined), 'refused');
+
 done();
