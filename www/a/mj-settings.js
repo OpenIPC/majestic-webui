@@ -11794,12 +11794,7 @@
 			// Every field the condition consults, since `any` and `all` name
 			// more than one. Missing the second of them would leave the warning
 			// correct on mount and stale under exactly the edit that clears it.
-			const list = Array.isArray(u.req.any) ? u.req.any
-				: Array.isArray(u.req.all) ? u.req.all : null;
-			const fields = list
-				? list.map(a => a && a.field).filter(Boolean)
-				: [u.req.field];
-			for (const dot of fields) {
+			for (const dot of REQ ? REQ.fields(u.req) : []) {
 				const ctrl = byDot[dot];
 				if (!ctrl || ctrl.dot === u.dot) continue;
 				ctrl.control.addEventListener('change', u.paint);

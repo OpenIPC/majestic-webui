@@ -217,6 +217,23 @@
 		});
 	}
 
+	// Every field the requirement reads, for whatever has to repaint its
+	// warning when one of them is edited: the top-level field, each
+	// alternative of `any`, each condition of `all`, and each alternative of
+	// an `any` nested in `all`. Kept beside unmet() so the two cannot drift --
+	// a field the evaluator reads and the page does not watch leaves the
+	// warning stale under exactly the edit that settles it.
+	function fields(req) {
+		if (!req) return [];
+		const of = (c) => (c && Array.isArray(c.any)
+			? c.any.map(a => a && a.field)
+			: [c && c.field]);
+		const list = Array.isArray(req.any) ? req.any.map(a => a && a.field)
+			: Array.isArray(req.all) ? [].concat.apply([], req.all.map(of))
+				: [req.field];
+		return list.filter(Boolean);
+	}
+
 	// Is the requirement satisfied? See unmet() for the rules.
 	function met(req, lookup) {
 		return unmet(req, lookup) === null;
@@ -235,7 +252,7 @@
 
 	const api = {
 		matches: matches, resolve: resolve, met: met, unmet: unmet,
-		notice: notice, isUnset: isUnset,
+		notice: notice, isUnset: isUnset, fields: fields,
 	};
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticRequires = api;

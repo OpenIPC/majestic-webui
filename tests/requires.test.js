@@ -322,6 +322,9 @@ group('an alternative nested in a precedence: this pin or that channel (majestic
 	check('neither is the nested message',
 		req.notice(SHARED, nm({ whiteLightPin: 227 })) === POWER_MSG);
 	check('the white pin still comes first', req.notice(SHARED, nm({})) === WHITE_MSG);
+	check('an edit to either power source repaints it: the page watches both',
+		req.fields(SHARED).join() === ['nightMode.whiteLightPin', 'nightMode.backlightPin',
+			'nightMode.irLightPwmChannel', 'nightMode.whiteLightPwmChannel'].join());
 	check('and the white lamp\'s own channel after both',
 		req.notice(SHARED, nm({ whiteLightPin: 227, backlightPin: 226,
 			whiteLightPwmChannel: 'pwm3' })) === OWN_MSG);
