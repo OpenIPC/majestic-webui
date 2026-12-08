@@ -173,16 +173,7 @@
 		// alternative: one whose field cannot be resolved satisfies the
 		// requirement outright, because a warning drawn from no data is one
 		// nothing on the page can clear.
-		if (Array.isArray(req.any)) {
-			if (!req.any.length) return null;
-			const ok = req.any.some(function (alt) {
-				if (!alt || !alt.field) return true;
-				const av = resolve(alt.field, lookup);
-				if (av === undefined) return true;
-				return matches(alt, av);
-			});
-			return ok ? null : req;
-		}
+		if (Array.isArray(req.any)) return anyMet(req.any, lookup) ? null : req;
 
 		// A list every condition of which must hold: a precedence, where the
 		// annotated setting is outranked by any one of several others. The
@@ -191,6 +182,14 @@
 		// per condition: one whose field nothing can answer for holds.
 		if (Array.isArray(req.all)) {
 			for (const cond of req.all) {
+				// A condition may itself be a list of ways out: "this pin, or
+				// that channel" inside a list that must all hold. Skipped as an
+				// unknown shape, it read as met, and a shared lamp driver with
+				// neither said nothing (OpenIPC/majestic#437).
+				if (cond && Array.isArray(cond.any)) {
+					if (!anyMet(cond.any, lookup)) return cond;
+					continue;
+				}
 				if (!cond || !cond.field) continue;
 				const cv = resolve(cond.field, lookup);
 				if (cv === undefined) continue;
@@ -202,6 +201,37 @@
 		const v = resolve(req.field, lookup);
 		if (v === undefined) return null;
 		return matches(req, v) ? null : req;
+	}
+
+	// Whether any one of a list of alternatives holds; an empty list does.
+	// Fail-open per alternative, as everywhere here: one whose field nothing
+	// can resolve satisfies the list, because a warning drawn from no data is
+	// one nothing on the page can clear.
+	function anyMet(alts, lookup) {
+		if (!alts.length) return true;
+		return alts.some(function (alt) {
+			if (!alt || !alt.field) return true;
+			const av = resolve(alt.field, lookup);
+			if (av === undefined) return true;
+			return matches(alt, av);
+		});
+	}
+
+	// Every field the requirement reads, for whatever has to repaint its
+	// warning when one of them is edited: the top-level field, each
+	// alternative of `any`, each condition of `all`, and each alternative of
+	// an `any` nested in `all`. Kept beside unmet() so the two cannot drift --
+	// a field the evaluator reads and the page does not watch leaves the
+	// warning stale under exactly the edit that settles it.
+	function fields(req) {
+		if (!req) return [];
+		const of = (c) => (c && Array.isArray(c.any)
+			? c.any.map(a => a && a.field)
+			: [c && c.field]);
+		const list = Array.isArray(req.any) ? req.any.map(a => a && a.field)
+			: Array.isArray(req.all) ? [].concat.apply([], req.all.map(of))
+				: [req.field];
+		return list.filter(Boolean);
 	}
 
 	// Is the requirement satisfied? See unmet() for the rules.
@@ -222,7 +252,7 @@
 
 	const api = {
 		matches: matches, resolve: resolve, met: met, unmet: unmet,
-		notice: notice, isUnset: isUnset,
+		notice: notice, isUnset: isUnset, fields: fields,
 	};
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticRequires = api;

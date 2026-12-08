@@ -294,6 +294,42 @@ group('a requirement satisfied by any one of several alternatives');
 		req.met({ when: 'true', message: 'x' }, { self: () => true }) === true);
 }
 
+group('an alternative nested in a precedence: this pin or that channel (majestic#437)');
+{
+	// The shared lamp driver, as a PWM camera serves it: a white lamp pin,
+	// AND power from the camera light pin OR the IR lamp's PWM channel, AND no
+	// PWM channel for the white lamp. The nested list was an unknown shape and
+	// read as met, so a driver with no power at all said nothing.
+	const WHITE_MSG = 'Not in use until a white lamp pin is set.';
+	const POWER_MSG = 'Not in use until a camera light pin or a PWM channel for the IR lamp is set.';
+	const OWN_MSG = 'Not in use while the white lamp has a PWM channel of its own.';
+	const SHARED = { whenSet: true, all: [
+		{ field: 'nightMode.whiteLightPin', unset: false, message: WHITE_MSG },
+		{ any: [
+			{ field: 'nightMode.backlightPin', unset: false },
+			{ field: 'nightMode.irLightPwmChannel', notEquals: 'none' },
+		], message: POWER_MSG },
+		{ field: 'nightMode.whiteLightPwmChannel', equals: 'none', message: OWN_MSG },
+	] };
+	// Every control as the page holds it: an empty pin box is '', which is
+	// unset; a key the page could not read at all would be no data, and hold.
+	const nm = (o) => page(true, { nightMode: Object.assign({ whiteLightPin: '',
+		backlightPin: '', irLightPwmChannel: 'none', whiteLightPwmChannel: 'none' }, o) });
+
+	check('a pin powers it', req.met(SHARED, nm({ whiteLightPin: 227, backlightPin: 226 })));
+	check('so does the IR lamp\'s channel, with no pin',
+		req.met(SHARED, nm({ whiteLightPin: 227, irLightPwmChannel: 'pwm2@gpio226' })));
+	check('neither is the nested message',
+		req.notice(SHARED, nm({ whiteLightPin: 227 })) === POWER_MSG);
+	check('the white pin still comes first', req.notice(SHARED, nm({})) === WHITE_MSG);
+	check('an edit to either power source repaints it: the page watches both',
+		req.fields(SHARED).join() === ['nightMode.whiteLightPin', 'nightMode.backlightPin',
+			'nightMode.irLightPwmChannel', 'nightMode.whiteLightPwmChannel'].join());
+	check('and the white lamp\'s own channel after both',
+		req.notice(SHARED, nm({ whiteLightPin: 227, backlightPin: 226,
+			whiteLightPwmChannel: 'pwm3' })) === OWN_MSG);
+}
+
 group('a precedence: inert while any of several fields is set (majestic#314)');
 {
 	// The shapes the camera serves for the day/night keys at

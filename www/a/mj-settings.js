@@ -2569,8 +2569,11 @@
 				.catch(() => {});
 		});
 		light.addEventListener('click', () => {
+			// readGauges() too, as the Night switch does: the lamp's
+			// brightness moves with it, and the slider waited for the next
+			// poll to say so (OpenIPC/majestic#440).
 			apiFetch('/night/light', { credentials: 'same-origin' })
-				.then(r => r.json()).then(data => { light.checked = data; })
+				.then(r => r.json()).then(data => { light.checked = data; readGauges(); })
 				.catch(() => {});
 		});
 		// A POST, unlike the older switches beside it: this one moves
@@ -2587,6 +2590,8 @@
 					if (typeof data === 'number' && data >= 0) {
 						white.checked = data > 0;
 						whiteSeen = white.checked;
+						// The shared driver's brightness follows the bank lit.
+						readGauges();
 					} else undo();
 				})
 				.catch(undo);
@@ -11789,12 +11794,7 @@
 			// Every field the condition consults, since `any` and `all` name
 			// more than one. Missing the second of them would leave the warning
 			// correct on mount and stale under exactly the edit that clears it.
-			const list = Array.isArray(u.req.any) ? u.req.any
-				: Array.isArray(u.req.all) ? u.req.all : null;
-			const fields = list
-				? list.map(a => a && a.field).filter(Boolean)
-				: [u.req.field];
-			for (const dot of fields) {
+			for (const dot of REQ ? REQ.fields(u.req) : []) {
 				const ctrl = byDot[dot];
 				if (!ctrl || ctrl.dot === u.dot) continue;
 				ctrl.control.addEventListener('change', u.paint);
