@@ -194,8 +194,70 @@
 	// text rather than being refused.
 	const IO = window.MajesticIpOctets;
 	if (IO) {
-		['network_address', 'network_netmask', 'network_gateway', 'network_fallback'].forEach((id) => IO.mount($('#' + id)));
+		['network_address', 'network_netmask', 'network_gateway', 'network_fallback', 'wlanap_ip'].forEach((id) => IO.mount($('#' + id)));
 		IO.mount($('#network_nameserver'), { textOk: true });
+	}
+
+	// Access Point card (#wlanap): password generator, security toggles, and
+	// live offline Wi-Fi QR code (www/a/qr.js).
+	const apCard = $('#wlanap');
+	if (apCard) {
+		const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+		const apSsid = $('#wlanap_ssid'), apSec = $('#wlanap_sec'), apPass = $('#wlanap_pass'), apIp = $('#wlanap_ip');
+		const apCipherWrap = $('#wlanap_cipher_wrap'), apPassWrap = $('#wlanap_pass_wrap');
+		const qrBox = $('#wlanap-qr'), qrSsid = $('#wlanap-qr-ssid'), qrUrl = $('#wlanap-qr-url');
+		const defSsid = (qrBox && qrBox.dataset.defaultSsid) || 'OpenIPC';
+
+		const syncAp = () => {
+			const sec = apSec ? apSec.value : 'wpa2';
+			const isOpen = sec === 'open';
+			if (apCipherWrap) apCipherWrap.hidden = isOpen;
+			if (apPassWrap) apPassWrap.hidden = isOpen;
+			const ssid = (apSsid && apSsid.value.trim()) || defSsid;
+			const pass = apPass ? apPass.value : '';
+			const ip = (apIp && apIp.value.trim()) || '192.168.42.1';
+			if (qrSsid) qrSsid.textContent = ssid;
+			if (qrUrl) qrUrl.textContent = 'http://' + ip;
+			if (qrBox && window.MajesticQr) {
+				if (!isOpen && pass.length < 8) {
+					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Enter or generate a password (8&ndash;63 chars) to render the connect QR code.</p>';
+				} else {
+					qrBox.innerHTML = window.MajesticQr.svg(window.MajesticQr.wifiPayload(ssid, pass, sec), { size: 168 });
+				}
+			}
+		};
+
+		const genBtn = $('#wlanap-gen-pass');
+		if (genBtn && apPass) {
+			genBtn.addEventListener('click', () => {
+				const buf = new Uint8Array(12);
+				if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(buf);
+				else for (let i = 0; i < 12; i++) buf[i] = (Math.random() * 256) >>> 0;
+				let out = '';
+				for (let i = 0; i < 12; i++) out += ALPHABET[buf[i] % ALPHABET.length];
+				apPass.value = out;
+				apPass.type = 'text';
+				const tog = $('#wlanap-toggle-pass');
+				if (tog) tog.textContent = 'Hide';
+				syncAp();
+			});
+		}
+
+		const togBtn = $('#wlanap-toggle-pass');
+		if (togBtn && apPass) {
+			togBtn.addEventListener('click', () => {
+				const show = apPass.type === 'password';
+				apPass.type = show ? 'text' : 'password';
+				togBtn.textContent = show ? 'Hide' : 'Show';
+			});
+		}
+
+		[apSsid, apSec, apPass, apIp].forEach((el) => {
+			if (!el) return;
+			el.addEventListener('input', syncAp);
+			el.addEventListener('change', syncAp);
+		});
+		syncAp();
 	}
 
 	toggleStatic();

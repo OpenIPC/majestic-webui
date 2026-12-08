@@ -22,6 +22,12 @@ network_adapter=""
 network_fallback=""
 modem_power=""
 modem_apn=""
+wlanap_mode=""
+wlanap_ssid=""
+wlanap_pass=""
+wlanap_ip=""
+wlanap_sec=""
+wlanap_cipher=""
 while IFS="=" read -r _k _v; do
 	case "$_k" in
 		wlanssid) network_wlan_ssid=$_v ;;
@@ -30,6 +36,12 @@ while IFS="=" read -r _k _v; do
 		netaddr_fallback) network_fallback=$_v ;;
 		modem) modem_power=$_v ;;
 		modem_apn) modem_apn=$_v ;;
+		wlanap) wlanap_mode=$_v ;;
+		wlanapssid) wlanap_ssid=$_v ;;
+		wlanappass) wlanap_pass=$_v ;;
+		wlanapip) wlanap_ip=$_v ;;
+		wlanapsec) wlanap_sec=$_v ;;
+		wlanapcipher) wlanap_cipher=$_v ;;
 	esac
 done <<EOF
 $(fw_printenv 2>/dev/null)
@@ -578,6 +590,70 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			fi
 			;;
 
+		wlanap)
+			[ -x /etc/init.d/S41wlanap ] || redirect_back "danger" "SoftAP package is not installed on this camera."
+			case "$POST_wlanap_mode" in
+				off|auto|always) ;;
+				*) set_error_flag "Choose Off, Automatic fallback, or Always on." ;;
+			esac
+			case "$POST_wlanap_sec" in
+				wpa2|wpa|wpa-wpa2|open) ;;
+				*) set_error_flag "Unsupported access point security mode." ;;
+			esac
+			case "$POST_wlanap_cipher" in
+				ccmp|tkip|ccmp-tkip) ;;
+				*) set_error_flag "Unsupported access point cipher." ;;
+			esac
+			if [ "${#POST_wlanap_ssid}" -gt 32 ]; then
+				set_error_flag "Access point name must be 32 characters or fewer."
+			fi
+			if [ "$(printf '%s' "$POST_wlanap_ssid" | tr -d '\r\n')" != "$POST_wlanap_ssid" ]; then
+				set_error_flag "Access point name cannot contain line breaks."
+			fi
+			if [ -n "$POST_wlanap_ip" ]; then
+				if ! printf '%s' "$POST_wlanap_ip" | grep -Eq '^([0-9]{1,3}\.){3}[0-9]{1,3}$'; then
+					set_error_flag "Access point IP must be an IPv4 address."
+				else
+					_ip_ok=1
+					_old_ifs=$IFS; IFS=.; set -- $POST_wlanap_ip; IFS=$_old_ifs
+					for _o in "$1" "$2" "$3" "$4"; do
+						case "$_o" in ''|*[!0-9]*|0[0-9]*) _ip_ok=0 ;; esac
+						[ "$_ip_ok" = 1 ] && [ "$_o" -le 255 ] || _ip_ok=0
+					done
+					[ "$_ip_ok" = 1 ] && [ "$4" -ge 1 ] && [ "$4" -le 254 ] || set_error_flag "Access point IP must be a valid host IPv4 address."
+				fi
+			fi
+			if [ "$POST_wlanap_sec" != "open" ] && [ -n "$POST_wlanap_pass" ]; then
+				if [ "${#POST_wlanap_pass}" -lt 8 ] || [ "${#POST_wlanap_pass}" -gt 63 ]; then
+					set_error_flag "Access point password must be 8 to 63 characters."
+				fi
+			fi
+			if [ -z "$error" ]; then
+				ap_save_pass=$POST_wlanap_pass
+				if [ "$POST_wlanap_sec" != "open" ] && [ "$POST_wlanap_mode" != "off" ] && [ -z "$ap_save_pass" ]; then
+					ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>/dev/null)
+				fi
+				fw_setenv wlanap "$POST_wlanap_mode" 2>/dev/null || redirect_back "danger" "Could not save wlanap mode."
+				fw_setenv wlanapsec "$POST_wlanap_sec" 2>/dev/null
+				fw_setenv wlanapcipher "$POST_wlanap_cipher" 2>/dev/null
+				if [ -n "$POST_wlanap_ssid" ]; then
+					fw_setenv wlanapssid "$POST_wlanap_ssid" 2>/dev/null
+				else
+					fw_setenv wlanapssid 2>/dev/null
+				fi
+				if [ -n "$ap_save_pass" ]; then
+					fw_setenv wlanappass "$ap_save_pass" 2>/dev/null
+				fi
+				if [ -n "$POST_wlanap_ip" ]; then
+					fw_setenv wlanapip "$POST_wlanap_ip" 2>/dev/null
+				else
+					fw_setenv wlanapip 2>/dev/null
+				fi
+				setsid sh -c 'sleep 1; /etc/init.d/S41wlanap restart' </dev/null >/dev/null 2>&1 &
+				redirect_to "network.cgi?iface=${edit_iface}#wlanap" "success" "Access point settings saved. Restarting access point service."
+			fi
+			;;
+
 		reset)
 			netapply_pending && redirect_back "warning" \
 				"A network change is waiting to be confirmed. Reset once it has been kept or put back."
@@ -1081,6 +1157,125 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 </div>
 <% fi %>
 
+<% if [ -x /etc/init.d/S41wlanap ]; then
+	ap_mac4=$(tr -d ':\n' < /sys/class/net/wlan0/address 2>/dev/null | tail -c 4 | tr 'A-F' 'a-f')
+	[ -n "$ap_mac4" ] || ap_mac4=0000
+	ap_default_ssid="OpenIPC_${ap_mac4}"
+	ap_live_mode=""
+	ap_live_iface=""
+	if [ -r /var/run/wlanap/state ]; then
+		while IFS="=" read -r _k _v; do
+			case "$_k" in
+				mode) ap_live_mode=$_v ;;
+				iface) ap_live_iface=$_v ;;
+			esac
+		done < /var/run/wlanap/state
+	fi
+	ap_cur_mode=$wlanap_mode
+	case "$ap_cur_mode" in
+		auto|AUTO) ap_cur_mode=auto ;;
+		always|on|1|true|yes|ALWAYS|ON|TRUE|YES) ap_cur_mode=always ;;
+		*) ap_cur_mode=off ;;
+	esac
+	ap_cur_sec=$wlanap_sec
+	case "$ap_cur_sec" in
+		wpa|WPA) ap_cur_sec=wpa ;;
+		wpa-wpa2|combo|WPA-WPA2|COMBO) ap_cur_sec=wpa-wpa2 ;;
+		open|OPEN) ap_cur_sec=open ;;
+		*) ap_cur_sec=wpa2 ;;
+	esac
+	ap_cur_cipher=$wlanap_cipher
+	case "$ap_cur_cipher" in
+		tkip|TKIP) ap_cur_cipher=tkip ;;
+		ccmp-tkip|combo|CCMP-TKIP|COMBO) ap_cur_cipher=ccmp-tkip ;;
+		*) ap_cur_cipher=ccmp ;;
+	esac
+	ap_cur_pass=$wlanap_pass
+	if [ -z "$ap_cur_pass" ] && [ -r /etc/wlanap.pass ]; then
+		read -r ap_cur_pass 2>/dev/null < /etc/wlanap.pass
+	fi
+	ap_badge="${ap_live_mode:-$ap_cur_mode}"
+	ap_has_conc=0
+	[ -e /sys/class/net/wlan1 ] && ap_has_conc=1
+%>
+<div class="row g-4 mt-0">
+<div class="col-12">
+<div class="card" id="wlanap"><div class="card-body">
+	<% card_head "Access point" "$ap_badge" %>
+	<p class="mj-card-note">Local Wi-Fi hotspot for onboarding or direct recovery when the camera cannot reach your router.<% if [ "$ap_has_conc" = 1 ]; then %> This driver exposes <code>wlan1</code>, so the access point can run alongside your Wi-Fi connection.<% else %> This driver exposes only <code>wlan0</code>, so fallback mode switches between Wi-Fi client and access point.<% fi %></p>
+	<div class="row g-4">
+		<div class="col-12 col-lg-8">
+			<form action="<%= $SCRIPT_NAME %>" method="post">
+				<% field_hidden "action" "wlanap" %>
+				<% field_hidden "network_interface" "$edit_iface" %>
+				<p class="select mj-wide mj-row" id="wlanap_mode_wrap">
+					<label for="wlanap_mode" class="form-label">Mode</label>
+					<span class="mj-ctl"><span class="mj-ctl-in">
+					<select class="form-select" id="wlanap_mode" name="wlanap_mode">
+						<option value="off"<% [ "$ap_cur_mode" = "off" ] && printf ' selected' %>>Off &mdash; disabled</option>
+						<option value="auto"<% [ "$ap_cur_mode" = "auto" ] && printf ' selected' %>>Automatic fallback &mdash; on only when Wi-Fi is down</option>
+						<option value="always"<% [ "$ap_cur_mode" = "always" ] && printf ' selected' %>>Always on &mdash; permanent access point<% [ "$ap_has_conc" = 1 ] && printf ' (wlan1)' %></option>
+					</select>
+					</span></span>
+				</p>
+				<p class="string mj-row" id="wlanap_ssid_wrap">
+					<label for="wlanap_ssid" class="form-label">Network name (SSID)</label>
+					<span class="mj-ctl"><span class="mj-ctl-in">
+					<input type="text" id="wlanap_ssid" name="wlanap_ssid" class="form-control" maxlength="32" placeholder="<% attr_escape "$ap_default_ssid" %>" value="<% attr_escape "$wlanap_ssid" %>">
+					</span></span>
+				</p>
+				<p class="select mj-row" id="wlanap_sec_wrap">
+					<label for="wlanap_sec" class="form-label">Security</label>
+					<span class="mj-ctl"><span class="mj-ctl-in">
+					<select class="form-select" id="wlanap_sec" name="wlanap_sec">
+						<option value="wpa2"<% [ "$ap_cur_sec" = "wpa2" ] && printf ' selected' %>>WPA2-PSK (recommended)</option>
+						<option value="wpa-wpa2"<% [ "$ap_cur_sec" = "wpa-wpa2" ] && printf ' selected' %>>WPA / WPA2-PSK (mixed)</option>
+						<option value="wpa"<% [ "$ap_cur_sec" = "wpa" ] && printf ' selected' %>>WPA-PSK (legacy)</option>
+						<option value="open"<% [ "$ap_cur_sec" = "open" ] && printf ' selected' %>>Open (no password)</option>
+					</select>
+					</span></span>
+				</p>
+				<p class="select mj-row" id="wlanap_cipher_wrap"<% [ "$ap_cur_sec" = "open" ] && printf ' hidden' %>>
+					<label for="wlanap_cipher" class="form-label">Cipher</label>
+					<span class="mj-ctl"><span class="mj-ctl-in">
+					<select class="form-select" id="wlanap_cipher" name="wlanap_cipher">
+						<option value="ccmp"<% [ "$ap_cur_cipher" = "ccmp" ] && printf ' selected' %>>AES / CCMP (recommended)</option>
+						<option value="ccmp-tkip"<% [ "$ap_cur_cipher" = "ccmp-tkip" ] && printf ' selected' %>>AES + TKIP (mixed)</option>
+						<option value="tkip"<% [ "$ap_cur_cipher" = "tkip" ] && printf ' selected' %>>TKIP (legacy)</option>
+					</select>
+					</span></span>
+				</p>
+				<p class="string mj-row" id="wlanap_pass_wrap"<% [ "$ap_cur_sec" = "open" ] && printf ' hidden' %>>
+					<label for="wlanap_pass" class="form-label">Password</label>
+					<span class="mj-ctl"><span class="mj-ctl-in">
+					<input type="password" id="wlanap_pass" name="wlanap_pass" class="form-control" minlength="8" maxlength="63" placeholder="Auto-generated 12-char password" value="<% attr_escape "$ap_cur_pass" %>">
+					</span></span>
+					<span class="mj-inline-act">
+						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-toggle-pass">Show</button>
+						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-gen-pass">Generate 12-char</button>
+					</span>
+					<span class="hint text-secondary">8&ndash;63 characters. Leaving it blank generates a random 12-character password on save.</span>
+				</p>
+				<p class="string mj-row" id="wlanap_ip_wrap">
+					<label for="wlanap_ip" class="form-label">Access point IP</label>
+					<span class="mj-ctl"><span class="mj-ctl-in">
+					<input type="text" id="wlanap_ip" name="wlanap_ip" class="form-control" placeholder="192.168.42.1" value="<% attr_escape "$wlanap_ip" %>">
+					</span></span>
+				</p>
+				<% button_submit "Save access point" "primary" %>
+			</form>
+		</div>
+		<div class="col-12 col-lg-4">
+			<% group_head "Connect by QR" %>
+			<div id="wlanap-qr" class="mb-2" data-default-ssid="<% attr_escape "$ap_default_ssid" %>"></div>
+			<p class="x-small text-secondary mb-0" id="wlanap-qr-caption">Scan with a phone camera to join <code id="wlanap-qr-ssid"><% esc "${wlanap_ssid:-$ap_default_ssid}" %></code> and open <code id="wlanap-qr-url">http://<% esc "${wlanap_ip:-192.168.42.1}" %></code>.</p>
+		</div>
+	</div>
+</div></div>
+</div>
+</div>
+<% fi %>
+
 <div class="row g-4 mt-0">
 <div class="col-12 col-lg-6">
 <div class="card h-100" id="adapter"><div class="card-body">
@@ -1228,7 +1423,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 				<%# The passphrase is masked. This block exists to be copied into a
 		    support thread, and wlanpass in clear is the one line in it that
 		    must not travel. %>
-		<% [ -n "$network_adapter" ] && ex "fw_printenv | grep -e wlan -e netaddr | sed 's/^wlanpass=.*/wlanpass=<hidden>/'" %>
+		<% [ -n "$network_adapter" ] && ex "fw_printenv | grep -e wlan -e netaddr | sed 's/^wlanpass=.*/wlanpass=<hidden>/; s/^wlanappass=.*/wlanappass=<hidden>/'" %>
 				<% ex "ifconfig" %>
 			</div></div>
 		</div>
@@ -1238,6 +1433,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 </div>
 
 <script src="/a/ip-octets.js" defer></script>
+<% [ -x /etc/init.d/S41wlanap ] && printf '<script src="/a/qr.js" defer></script>\n' %>
 <script src="/a/network.js" defer></script>
 
 <%in p/footer.cgi %>
