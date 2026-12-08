@@ -203,44 +203,65 @@
 	const apCard = $('#wlanap');
 	if (apCard) {
 		const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-		const apSsid = $('#wlanap_ssid'), apSec = $('#wlanap_sec'), apPass = $('#wlanap_pass'), apIp = $('#wlanap_ip');
+		const apMode = $('#wlanap_mode'), apSsid = $('#wlanap_ssid'), apSec = $('#wlanap_sec'), apPass = $('#wlanap_pass'), apIp = $('#wlanap_ip');
 		const apCipherWrap = $('#wlanap_cipher_wrap'), apPassWrap = $('#wlanap_pass_wrap');
-		const qrBox = $('#wlanap-qr'), qrSsid = $('#wlanap-qr-ssid'), qrUrl = $('#wlanap-qr-url');
+		const qrBox = $('#wlanap-qr'), qrCap = $('#wlanap-qr-caption'), qrSsid = $('#wlanap-qr-ssid'), qrUrl = $('#wlanap-qr-url');
 		const defSsid = (qrBox && qrBox.dataset.defaultSsid) || 'OpenIPC';
 
 		const syncAp = () => {
+			const mode = apMode ? apMode.value : 'off';
 			const sec = apSec ? apSec.value : 'wpa2';
 			const isOpen = sec === 'open';
 			if (apCipherWrap) apCipherWrap.hidden = isOpen;
 			if (apPassWrap) apPassWrap.hidden = isOpen;
-			const ssid = (apSsid && apSsid.value.trim()) || defSsid;
+			// Preserve spaces verbatim to match what network.cgi saves; only empty uses the default.
+			const ssid = (apSsid && apSsid.value !== '') ? apSsid.value : defSsid;
 			const pass = apPass ? apPass.value : '';
-			const ip = (apIp && apIp.value.trim()) || '192.168.42.1';
+			const ip = (apIp && apIp.value !== '') ? apIp.value : '192.168.42.1';
 			if (qrSsid) qrSsid.textContent = ssid;
 			if (qrUrl) qrUrl.textContent = 'http://' + ip;
 			if (qrBox && window.MajesticQr) {
-				if (!isOpen && pass.length < 8) {
+				if (mode === 'off') {
+					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Access point is off. Choose Automatic fallback or Always on to generate a connect QR code.</p>';
+					if (qrCap) qrCap.hidden = true;
+				} else if (!isOpen && pass.length < 8) {
 					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Enter or generate a password (8&ndash;63 chars) to render the connect QR code.</p>';
+					if (qrCap) qrCap.hidden = true;
 				} else {
-					qrBox.innerHTML = window.MajesticQr.svg(window.MajesticQr.wifiPayload(ssid, pass, sec), { size: 168 });
+					const markup = window.MajesticQr.svg(window.MajesticQr.wifiPayload(ssid, pass, sec), { size: 168 });
+					if (markup) {
+						qrBox.innerHTML = markup;
+						if (qrCap) qrCap.hidden = false;
+					} else {
+						qrBox.innerHTML = '<p class="x-small text-secondary mb-0">SSID and password exceed the QR code capacity; shorten them or connect manually.</p>';
+						if (qrCap) qrCap.hidden = true;
+					}
 				}
 			}
 		};
 
 		const genBtn = $('#wlanap-gen-pass');
 		if (genBtn && apPass) {
-			genBtn.addEventListener('click', () => {
-				const buf = new Uint8Array(12);
-				if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(buf);
-				else for (let i = 0; i < 12; i++) buf[i] = (Math.random() * 256) >>> 0;
-				let out = '';
-				for (let i = 0; i < 12; i++) out += ALPHABET[buf[i] % ALPHABET.length];
-				apPass.value = out;
-				apPass.type = 'text';
-				const tog = $('#wlanap-toggle-pass');
-				if (tog) tog.textContent = 'Hide';
-				syncAp();
-			});
+			if (!window.crypto || !window.crypto.getRandomValues) {
+				genBtn.hidden = true;
+			} else {
+				genBtn.addEventListener('click', () => {
+					// Rejection sampling (248 = 8 * 31) avoids modulo bias over 31 symbols.
+					const buf = new Uint8Array(32);
+					let out = '';
+					while (out.length < 12) {
+						window.crypto.getRandomValues(buf);
+						for (let i = 0; i < buf.length && out.length < 12; i++) {
+							if (buf[i] < 248) out += ALPHABET[buf[i] % ALPHABET.length];
+						}
+					}
+					apPass.value = out;
+					apPass.type = 'text';
+					const tog = $('#wlanap-toggle-pass');
+					if (tog) tog.textContent = 'Hide';
+					syncAp();
+				});
+			}
 		}
 
 		const togBtn = $('#wlanap-toggle-pass');
@@ -252,7 +273,7 @@
 			});
 		}
 
-		[apSsid, apSec, apPass, apIp].forEach((el) => {
+		[apMode, apSsid, apSec, apPass, apIp].forEach((el) => {
 			if (!el) return;
 			el.addEventListener('input', syncAp);
 			el.addEventListener('change', syncAp);

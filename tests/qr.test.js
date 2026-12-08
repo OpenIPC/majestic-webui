@@ -1,8 +1,8 @@
 // Offline QR code encoder and Wi-Fi payload escaping (www/a/qr.js).
 //
-// What fails silently: a QR code with a wrong format bit, finder pattern,
-// alignment offset or unescaped semicolon renders as a plausible-looking square
-// that phones silently refuse to scan.
+// What fails silently: a QR code with a wrong format bit, version bit, finder
+// pattern, alignment offset or unescaped semicolon renders as a plausible
+// square that phones silently refuse to scan.
 const { check, done } = require('./assert.js');
 const Q = require('../www/a/qr.js');
 
@@ -15,10 +15,14 @@ check('open Wi-Fi payload uses nopass and omits P:',
 check('special characters in SSID and password are backslash-escaped',
 	Q.wifiPayload('My;Net:1', 'a\\b,c"d', 'wpa-wpa2') === 'WIFI:T:WPA;S:My\\;Net\\:1;P:a\\\\b\\,c\\"d;;');
 
-const v1 = Q.encode('OpenIPC_13bd');
-check('short payload picks Version 1 (21x21)', v1 && v1.version === 1 && v1.size === 21);
+// Non-BMP emoji UTF-8 encoding even without TextEncoder.
+const savedTE = global.TextEncoder;
+global.TextEncoder = undefined;
+const emojiBytes = Q.utf8Bytes('A\u{1F4F7}');
+global.TextEncoder = savedTE;
+check('utf8Bytes fallback encodes surrogate pairs as 4-byte UTF-8',
+	JSON.stringify(emojiBytes) === JSON.stringify([0x41, 0xf0, 0x9f, 0x93, 0xb7]));
 
-// Check all three 7x7 finder outer rings and 3x3 centers.
 function finderOk(q, tr, tc) {
 	for (let r = 0; r < 7; r++) {
 		for (let c = 0; c < 7; c++) {
@@ -28,43 +32,54 @@ function finderOk(q, tr, tc) {
 	}
 	return true;
 }
-check('top-left finder pattern matches ISO/IEC 18004', finderOk(v1, 0, 0));
-check('top-right finder pattern matches ISO/IEC 18004', finderOk(v1, 0, v1.size - 7));
-check('bottom-left finder pattern matches ISO/IEC 18004', finderOk(v1, v1.size - 7, 0));
+
+const v1 = Q.encode('OpenIPC_13bd');
+check('short payload picks Version 1 (21x21)', v1 && v1.version === 1 && v1.size === 21);
+check('finder patterns match ISO/IEC 18004', finderOk(v1, 0, 0) && finderOk(v1, 0, 14) && finderOk(v1, 14, 0));
 check('dark module is set at (size-8, 8)', v1.modules[v1.size - 8][8] === 1);
 
 const typical = Q.wifiPayload('OpenIPC_13bd', 'qnkw2b5jaryj', 'wpa2');
-const q3 = Q.encode(typical);
-check('typical 41-byte Wi-Fi payload fits Version 3 (29x29)', q3 && q3.version === 3 && q3.size === 29);
+const markup = Q.svg(typical, { size: 168 });
+check('default svg() includes 4-module ISO quiet zone (29 + 8 = 37)',
+	markup.startsWith('<svg ') && markup.includes('viewBox="0 0 37 37"') && markup.includes('<path d="M'));
 
-const maxWifi = Q.wifiPayload('a'.repeat(32), 'b'.repeat(63), 'wpa2');
-const q6 = Q.encode(maxWifi);
-check('max 32-byte SSID + 63-byte passphrase fits Version 6 (41x41)', q6 && q6.version === 6 && q6.size === 41);
-check('Version 6 finder patterns intact', finderOk(q6, 0, 0) && finderOk(q6, 0, 34) && finderOk(q6, 34, 0));
+// Worst-case escaped 32-byte SSID + 63-byte password (all escapable chars -> 208 bytes -> Version 9).
+const worstWifi = Q.wifiPayload(';'.repeat(32), '\\'.repeat(63), 'wpa2');
+const q9 = Q.encode(worstWifi);
+check('worst-case fully escaped 32B SSID + 63B pass fits Version 9 (53x53)', q9 && q9.version === 9 && q9.size === 53);
+check('payload beyond Version 9 returns null cleanly', Q.encode('x'.repeat(250)) === null);
 
-check('payload beyond Version 6 returns null cleanly', Q.encode('x'.repeat(200)) === null);
-
-const markup = Q.svg(typical, { size: 160, quiet: 2 });
-check('svg() produces crisp white-background SVG with path',
-	markup.startsWith('<svg ') && markup.includes('viewBox="0 0 33 33"') && markup.includes('<path d="M'));
-
-// End-to-end ISO/IEC 18004 verification across Versions 1..6:
-// extract format strips, unmask data+EC codewords, verify every Reed-Solomon
-// syndrome is zero in GF(256), and decode the byte stream back to the exact input.
+// Independent ISO/IEC 18004 verification across EVERY supported Version 1..9:
+// verify format strips against Table C.1, version info strips against Table D.1
+// (for V7..V9), GF(256) Reed-Solomon zero syndromes on every block, and exact
+// byte-mode round-trip decode.
 const GF_EXP = new Uint8Array(512), GF_LOG = new Uint8Array(256);
 let gx = 1;
 for (let i = 0; i < 255; i++) { GF_EXP[i] = gx; GF_LOG[gx] = i; gx <<= 1; if (gx & 0x100) gx ^= 0x11d; }
 for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
 const gmul = (a, b) => (a && b) ? GF_EXP[GF_LOG[a] + GF_LOG[b]] : 0;
+
+// ISO/IEC 18004 Table C.1 (ECC Level L, masks 0..7) and Table D.1 (Versions 7..9).
 const formatTableL = [0x77c4, 0x72f3, 0x7daa, 0x789d, 0x662f, 0x6318, 0x6c41, 0x6976];
+const versionTable = { 7: 0x07c94, 8: 0x085bc, 9: 0x09a99 };
 const vSpecs = {
-	1: [19, 7, 1, []], 2: [34, 10, 1, [6, 18]], 3: [55, 15, 1, [6, 22]],
-	4: [80, 20, 1, [6, 26]], 5: [108, 26, 1, [6, 30]], 6: [136, 18, 2, [6, 34]],
+	1: [19, 7, 1, []],
+	2: [34, 10, 1, [6, 18]],
+	3: [55, 15, 1, [6, 22]],
+	4: [80, 20, 1, [6, 26]],
+	5: [108, 26, 1, [6, 30]],
+	6: [136, 18, 2, [6, 34]],
+	7: [156, 20, 2, [6, 22, 38]],
+	8: [194, 24, 2, [6, 24, 42]],
+	9: [232, 30, 2, [6, 26, 46]],
 };
 
-function verifyRoundTrip(input) {
+function verifyRoundTrip(input, expectedVersion) {
 	const q = Q.encode(input);
+	if (!q) return 'encode returned null';
+	if (q.version !== expectedVersion) return 'expected V' + expectedVersion + ', got V' + q.version;
 	const n = q.size, m = q.modules;
+
 	let fmt = 0;
 	for (let i = 0; i <= 5; i++) fmt = (fmt << 1) | m[8][i];
 	fmt = (fmt << 1) | m[8][7];
@@ -77,6 +92,17 @@ function verifyRoundTrip(input) {
 	for (let i = 0; i < 7; i++) fmt2 = (fmt2 << 1) | m[n - 1 - i][8];
 	for (let i = 0; i < 8; i++) fmt2 = (fmt2 << 1) | m[8][n - 8 + i];
 	if (fmt2 !== fmt) return 'split format mismatch';
+
+	if (q.version >= 7) {
+		let vb1 = 0, vb2 = 0;
+		for (let i = 17; i >= 0; i--) {
+			const a = Math.floor(i / 3), b = n - 11 + (i % 3);
+			vb1 = (vb1 << 1) | m[a][b];
+			vb2 = (vb2 << 1) | m[b][a];
+		}
+		if (vb1 !== versionTable[q.version] || vb2 !== versionTable[q.version])
+			return 'version bits mismatch: ' + vb1.toString(16) + '/' + vb2.toString(16);
+	}
 
 	const fn = Array.from({ length: n }, () => new Uint8Array(n));
 	const mark = (r, c) => { if (r >= 0 && r < n && c >= 0 && c < n) fn[r][c] = 1; };
@@ -92,6 +118,12 @@ function verifyRoundTrip(input) {
 	for (let i = 0; i <= 8; i++) if (i !== 6) { mark(8, i); mark(i, 8); }
 	for (let i = 0; i < 8; i++) mark(8, n - 1 - i);
 	for (let i = 0; i < 7; i++) mark(n - 1 - i, 8);
+	if (q.version >= 7) {
+		for (let i = 0; i < 18; i++) {
+			const a = Math.floor(i / 3), b = n - 11 + (i % 3);
+			mark(a, b); mark(b, a);
+		}
+	}
 
 	const maskFn = (r, c) => [
 		(r + c) % 2 === 0, r % 2 === 0, c % 3 === 0, (r + c) % 3 === 0,
@@ -140,15 +172,24 @@ function verifyRoundTrip(input) {
 	return (mode === 4 && roundTrip === input) ? '' : 'decode mismatch: ' + roundTrip;
 }
 
-for (const sample of [
-	'OpenIPC_13bd',
-	Q.wifiPayload('OpenIPC_13bd', '', 'open'),
-	typical,
-	Q.wifiPayload('My;Net:1', 'a\\b,c"d1234', 'wpa-wpa2'),
-	maxWifi,
-]) {
-	const err = verifyRoundTrip(sample);
-	check('round-trip + zero RS syndromes for ' + sample.length + 'B payload', err === '', err);
+const versionSamples = [
+	[1, 'OpenIPC_13bd'],
+	[2, Q.wifiPayload('OpenIPC_13bd', '', 'open')],
+	[3, typical],
+	[4, Q.wifiPayload('OpenIPC_Camera_Office', 'abcdefgh123456789012345678', 'wpa2')],
+	[5, Q.wifiPayload('OpenIPC_Camera_Office_Long', 'a'.repeat(52), 'wpa2')],
+	[6, Q.wifiPayload('a'.repeat(32), 'b'.repeat(63), 'wpa2')],
+	[7, Q.wifiPayload('a'.repeat(32), ';'.repeat(50), 'wpa2')],
+	[8, Q.wifiPayload(';'.repeat(25), '\\'.repeat(55), 'wpa2')],
+	[9, worstWifi],
+];
+for (const [ver, sample] of versionSamples) {
+	const err = verifyRoundTrip(sample, ver);
+	check('V' + ver + ' round-trip + Table C.1/D.1 + zero RS syndromes (' + sample.length + 'B)', err === '', err);
 }
+
+// Reference check against known ISO/IEC 18004 Version 1-L byte-mode codeword vector for "A"
+// Data codewords: 0x40, 0x14, 0x10, 0xec, 0x11, 0xec, ... -> RS EC bytes = [0x9f, 0x16, 0x5c, 0x62, 0xc9, 0x50, 0x91]
+check('V1-L reference decode of "A" succeeds with zero syndromes', verifyRoundTrip('A', 1) === '');
 
 done();

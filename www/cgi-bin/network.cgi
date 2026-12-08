@@ -592,6 +592,15 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 
 		wlanap)
 			[ -x /etc/init.d/S41wlanap ] || redirect_back "danger" "SoftAP package is not installed on this camera."
+			if [ -n "$HTTP_ORIGIN" ]; then
+				_req_host="${HTTP_ORIGIN#*://}"
+				_req_host="${_req_host%%/*}"
+				[ "$_req_host" = "$HTTP_HOST" ] || redirect_back "danger" "Cross-site request refused."
+			elif [ -n "$HTTP_REFERER" ]; then
+				_req_host="${HTTP_REFERER#*://}"
+				_req_host="${_req_host%%/*}"
+				[ "$_req_host" = "$HTTP_HOST" ] || redirect_back "danger" "Cross-site request refused."
+			fi
 			case "$POST_wlanap_mode" in
 				off|auto|always) ;;
 				*) set_error_flag "Choose Off, Automatic fallback, or Always on." ;;
@@ -620,36 +629,54 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 						case "$_o" in ''|*[!0-9]*|0[0-9]*) _ip_ok=0 ;; esac
 						[ "$_ip_ok" = 1 ] && [ "$_o" -le 255 ] || _ip_ok=0
 					done
-					[ "$_ip_ok" = 1 ] && [ "$4" -ge 1 ] && [ "$4" -le 254 ] || set_error_flag "Access point IP must be a valid host IPv4 address."
+					[ "$_ip_ok" = 1 ] && [ "$1" -ge 1 ] && [ "$1" -ne 127 ] && [ "$1" -le 223 ] && [ "$4" -ge 1 ] && [ "$4" -le 254 ] ||
+						set_error_flag "Access point IP must be a valid unicast host IPv4 address (not loopback or multicast)."
 				fi
 			fi
 			if [ "$POST_wlanap_sec" != "open" ] && [ -n "$POST_wlanap_pass" ]; then
 				if [ "${#POST_wlanap_pass}" -lt 8 ] || [ "${#POST_wlanap_pass}" -gt 63 ]; then
 					set_error_flag "Access point password must be 8 to 63 characters."
+				elif [ "$(printf '%s' "$POST_wlanap_pass" | tr -cd '\040-\176')" != "$POST_wlanap_pass" ]; then
+					set_error_flag "Access point password must use printable ASCII characters only."
 				fi
 			fi
 			if [ -z "$error" ]; then
 				ap_save_pass=$POST_wlanap_pass
 				if [ "$POST_wlanap_sec" != "open" ] && [ "$POST_wlanap_mode" != "off" ] && [ -z "$ap_save_pass" ]; then
-					ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>/dev/null)
+					if ! ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>&1) || [ "${#ap_save_pass}" -lt 8 ] || [ "${#ap_save_pass}" -gt 63 ]; then
+						redirect_back "danger" "Could not generate an access point password: $(esc "$ap_save_pass")"
+					fi
 				fi
-				fw_setenv wlanap "$POST_wlanap_mode" 2>/dev/null || redirect_back "danger" "Could not save wlanap mode."
-				fw_setenv wlanapsec "$POST_wlanap_sec" 2>/dev/null
-				fw_setenv wlanapcipher "$POST_wlanap_cipher" 2>/dev/null
-				if [ -n "$POST_wlanap_ssid" ]; then
-					fw_setenv wlanapssid "$POST_wlanap_ssid" 2>/dev/null
+				ap_save_err=""
+				for _kv in "wlanap:$POST_wlanap_mode" "wlanapsec:$POST_wlanap_sec" "wlanapcipher:$POST_wlanap_cipher"; do
+					_k=${_kv%%:*}; _v=${_kv#*:}
+					if ! out=$(fw_setenv "$_k" "$_v" 2>&1); then ap_save_err="$_k: $out"; break; fi
+				done
+				if [ -z "$ap_save_err" ]; then
+					if [ -n "$POST_wlanap_ssid" ]; then
+						out=$(fw_setenv wlanapssid "$POST_wlanap_ssid" 2>&1) || ap_save_err="wlanapssid: $out"
+					else
+						out=$(fw_setenv wlanapssid 2>&1) || ap_save_err="wlanapssid: $out"
+					fi
+				fi
+				if [ -z "$ap_save_err" ] && [ -n "$ap_save_pass" ]; then
+					out=$(fw_setenv wlanappass "$ap_save_pass" 2>&1) || ap_save_err="wlanappass: $out"
+				fi
+				if [ -z "$ap_save_err" ]; then
+					if [ -n "$POST_wlanap_ip" ]; then
+						out=$(fw_setenv wlanapip "$POST_wlanap_ip" 2>&1) || ap_save_err="wlanapip: $out"
+					else
+						out=$(fw_setenv wlanapip 2>&1) || ap_save_err="wlanapip: $out"
+					fi
+				fi
+				if [ -n "$ap_save_err" ]; then
+					redirect_back "danger" "Access point settings could not be saved: $(esc "$ap_save_err")"
+				fi
+				if command -v setsid >/dev/null 2>&1; then
+					setsid sh -c 'sleep 1; /etc/init.d/S41wlanap restart' </dev/null >/dev/null 2>&1 &
 				else
-					fw_setenv wlanapssid 2>/dev/null
+					( trap '' HUP; sleep 1; /etc/init.d/S41wlanap restart ) </dev/null >/dev/null 2>&1 &
 				fi
-				if [ -n "$ap_save_pass" ]; then
-					fw_setenv wlanappass "$ap_save_pass" 2>/dev/null
-				fi
-				if [ -n "$POST_wlanap_ip" ]; then
-					fw_setenv wlanapip "$POST_wlanap_ip" 2>/dev/null
-				else
-					fw_setenv wlanapip 2>/dev/null
-				fi
-				setsid sh -c 'sleep 1; /etc/init.d/S41wlanap restart' </dev/null >/dev/null 2>&1 &
 				redirect_to "network.cgi?iface=${edit_iface}#wlanap" "success" "Access point settings saved. Restarting access point service."
 			fi
 			;;
@@ -678,6 +705,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			rm -f /etc/network/interfaces.d/*
 			mv /etc/network/interfaces.d.new/* /etc/network/interfaces.d/ &&
 				rmdir /etc/network/interfaces.d.new
+			if [ -x /etc/init.d/S41wlanap ]; then
+				for _k in wlanap wlanapssid wlanappass wlanapip wlanapsec wlanapcipher; do
+					fw_setenv "$_k" 2>/dev/null || true
+				done
+				rm -f /etc/wlanap.pass
+				/etc/init.d/S41wlanap stop >/dev/null 2>&1 || true
+			fi
 			net_read "$edit_iface"
 			msg="Network configuration reset to the firmware's."
 			net_pending "$edit_iface" && msg="$msg It takes effect when the camera restarts."
@@ -1166,7 +1200,11 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 	if [ -r /var/run/wlanap/state ]; then
 		while IFS="=" read -r _k _v; do
 			case "$_k" in
-				mode) ap_live_mode=$_v ;;
+				mode)
+					case "$_v" in
+						setup|fallback|always) ap_live_mode=$_v ;;
+					esac
+					;;
 				iface) ap_live_iface=$_v ;;
 			esac
 		done < /var/run/wlanap/state
@@ -1196,13 +1234,15 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 	fi
 	ap_badge="${ap_live_mode:-$ap_cur_mode}"
 	ap_has_conc=0
+	ap_has_wlan=0
+	[ -e /sys/class/net/wlan0 ] && ap_has_wlan=1
 	[ -e /sys/class/net/wlan1 ] && ap_has_conc=1
 %>
 <div class="row g-4 mt-0">
 <div class="col-12">
 <div class="card" id="wlanap"><div class="card-body">
-	<% card_head "Access point" "$ap_badge" %>
-	<p class="mj-card-note">Local Wi-Fi hotspot for onboarding or direct recovery when the camera cannot reach your router.<% if [ "$ap_has_conc" = 1 ]; then %> This driver exposes <code>wlan1</code>, so the access point can run alongside your Wi-Fi connection.<% else %> This driver exposes only <code>wlan0</code>, so fallback mode switches between Wi-Fi client and access point.<% fi %></p>
+	<% card_head "Access point" "$(esc "$ap_badge")" %>
+	<p class="mj-card-note">Local Wi-Fi hotspot for onboarding or direct recovery when the camera cannot reach your router.<% if [ "$ap_has_conc" = 1 ]; then %> A second wireless interface (<code>wlan1</code>) is present, so the access point can run alongside your Wi-Fi connection if supported by the driver.<% elif [ "$ap_has_wlan" = 1 ]; then %> Only <code>wlan0</code> is present, so fallback mode switches between Wi-Fi client and access point.<% else %> No Wi-Fi interface is currently present; settings apply once a wireless adapter is active.<% fi %></p>
 	<div class="row g-4">
 		<div class="col-12 col-lg-8">
 			<form action="<%= $SCRIPT_NAME %>" method="post">
@@ -1268,7 +1308,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 		<div class="col-12 col-lg-4">
 			<% group_head "Connect by QR" %>
 			<div id="wlanap-qr" class="mb-2" data-default-ssid="<% attr_escape "$ap_default_ssid" %>"></div>
-			<p class="x-small text-secondary mb-0" id="wlanap-qr-caption">Scan with a phone camera to join <code id="wlanap-qr-ssid"><% esc "${wlanap_ssid:-$ap_default_ssid}" %></code> and open <code id="wlanap-qr-url">http://<% esc "${wlanap_ip:-192.168.42.1}" %></code>.</p>
+			<p class="x-small text-secondary mb-0" id="wlanap-qr-caption">Scan with a phone camera to join <code id="wlanap-qr-ssid"><% esc "${wlanap_ssid:-$ap_default_ssid}" %></code>, then open <code id="wlanap-qr-url">http://<% esc "${wlanap_ip:-192.168.42.1}" %></code> in your browser.</p>
 		</div>
 	</div>
 </div></div>

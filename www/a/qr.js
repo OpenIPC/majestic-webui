@@ -1,9 +1,9 @@
 // Minimal offline QR Code (ISO/IEC 18004) SVG encoder for Wi-Fi AP onboarding.
 //
-// Byte mode, Error Correction Level L, Versions 1..6 (up to 134 UTF-8 bytes --
-// covers the maximum 32-byte SSID + 63-byte WPA passphrase WIFI: payload with
-// room to spare). Zero runtime dependencies so the Access Point card works
-// offline at 192.168.42.1.
+// Byte mode, Error Correction Level L, Versions 1..9 (up to 230 UTF-8 bytes --
+// covers even the worst-case 32-byte SSID + 63-byte passphrase where every
+// character is backslash-escaped in the WIFI: payload). Zero runtime
+// dependencies so the Access Point card works offline at 192.168.42.1.
 //
 // Exported as window.MajesticQr in browsers and module.exports for tests/qr.test.js.
 (function (root, factory) {
@@ -21,6 +21,9 @@
 		[4, 33, 80, 20, 1, [6, 26]],
 		[5, 37, 108, 26, 1, [6, 30]],
 		[6, 41, 136, 18, 2, [6, 34]],
+		[7, 45, 156, 20, 2, [6, 22, 38]],
+		[8, 49, 194, 24, 2, [6, 24, 42]],
+		[9, 53, 232, 30, 2, [6, 26, 46]],
 	];
 
 	// Precomputed GF(256) log/exp tables with primitive polynomial 0x11d.
@@ -74,9 +77,17 @@
 		const out = [];
 		for (let i = 0; i < str.length; i++) {
 			let c = str.charCodeAt(i);
+			if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+				const lo = str.charCodeAt(i + 1);
+				if (lo >= 0xdc00 && lo <= 0xdfff) {
+					c = 0x10000 + ((c - 0xd800) << 10) + (lo - 0xdc00);
+					i++;
+				}
+			}
 			if (c < 0x80) out.push(c);
 			else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
-			else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+			else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+			else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 0x3f), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
 		}
 		return out;
 	}
@@ -89,6 +100,15 @@
 			if ((rem >> i) & 1) rem ^= 0x537 << (i - 10);
 		}
 		return ((data << 10) | rem) ^ 0x5412;
+	}
+
+	// 18-bit BCH(18, 6) version information for Versions >= 7.
+	function versionBits(ver) {
+		let rem = ver << 12;
+		for (let i = 17; i >= 12; i--) {
+			if ((rem >> i) & 1) rem ^= 0x1f25 << (i - 12);
+		}
+		return (ver << 12) | rem;
 	}
 
 	function maskBit(mask, r, c) {
@@ -137,10 +157,10 @@
 
 	function encode(text) {
 		const bytes = utf8Bytes(String(text || ''));
-		// Byte mode header: 4-bit mode (0100) + 8-bit length + bytes + 4-bit terminator.
+		// Byte mode header for V1..V9: 4-bit mode (0100) + 8-bit length + bytes.
 		const spec = VERSIONS.find((v) => bytes.length + 2 <= v[2]);
 		if (!spec) return null;
-		const size = spec[1], totalData = spec[2], ecLen = spec[3], blocks = spec[4], align = spec[5];
+		const ver = spec[0], size = spec[1], totalData = spec[2], ecLen = spec[3], blocks = spec[4], align = spec[5];
 
 		const bits = [];
 		const pushBits = (val, len) => { for (let i = len - 1; i >= 0; i--) bits.push((val >> i) & 1); };
@@ -221,6 +241,17 @@
 		for (let i = 0; i < 8; i++) setFn(8, size - 1 - i, false);
 		for (let i = 0; i < 7; i++) setFn(size - 1 - i, 8, false);
 
+		// Version information areas for Versions 7..9.
+		if (ver >= 7) {
+			const vbits = versionBits(ver);
+			for (let i = 0; i < 18; i++) {
+				const bit = ((vbits >> i) & 1) === 1;
+				const a = Math.floor(i / 3), b = size - 11 + (i % 3);
+				setFn(a, b, bit);
+				setFn(b, a, bit);
+			}
+		}
+
 		// Place data + EC bits in standard two-column upward/downward zigzag.
 		let bitIdx = 0;
 		const totalBits = stream.length * 8;
@@ -263,7 +294,7 @@
 			if (sc < bestScore) { bestScore = sc; bestMat = mat; }
 		}
 
-		return { version: spec[0], size: size, modules: bestMat };
+		return { version: ver, size: size, modules: bestMat };
 	}
 
 	function escapeWifiField(s) {
@@ -281,7 +312,8 @@
 	function svg(text, opts) {
 		const qr = encode(text);
 		if (!qr) return '';
-		const quiet = (opts && opts.quiet != null) ? opts.quiet : 2;
+		// ISO/IEC 18004 requires a 4-module quiet zone around QR symbols.
+		const quiet = (opts && opts.quiet != null) ? opts.quiet : 4;
 		const dim = qr.size + quiet * 2;
 		const px = (opts && opts.size) ? opts.size : 168;
 		let path = '';
@@ -296,5 +328,5 @@
 			'<path d="' + path + '" fill="#000"/></svg>';
 	}
 
-	return { encode: encode, wifiPayload: wifiPayload, svg: svg, escapeWifiField: escapeWifiField };
+	return { encode: encode, wifiPayload: wifiPayload, svg: svg, escapeWifiField: escapeWifiField, utf8Bytes: utf8Bytes };
 });
