@@ -2569,8 +2569,11 @@
 				.catch(() => {});
 		});
 		light.addEventListener('click', () => {
+			// readGauges() too, as the Night switch does: the lamp's
+			// brightness moves with it, and the slider waited for the next
+			// poll to say so (OpenIPC/majestic#440).
 			apiFetch('/night/light', { credentials: 'same-origin' })
-				.then(r => r.json()).then(data => { light.checked = data; })
+				.then(r => r.json()).then(data => { light.checked = data; readGauges(); })
 				.catch(() => {});
 		});
 		// A POST, unlike the older switches beside it: this one moves
@@ -2587,6 +2590,8 @@
 					if (typeof data === 'number' && data >= 0) {
 						white.checked = data > 0;
 						whiteSeen = white.checked;
+						// The shared driver's brightness follows the bank lit.
+						readGauges();
 					} else undo();
 				})
 				.catch(undo);
