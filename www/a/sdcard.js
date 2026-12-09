@@ -1307,8 +1307,39 @@
 	function openFormat() {
 		const sel = $('#sd-format-fs'), log = $('#sd-format-log'), st = $('#sd-format-status'), go = $('#sd-format-go');
 		const ack = $('#sd-format-ack'), ackTxt = $('#sd-format-ack-txt');
-		const fss = (state.mkfs && state.mkfs.length) ? state.mkfs : ['vfat'];
+		// The camera's list is authoritative even when empty; only a reply with
+		// no list at all falls back to FAT32. The advice is optional: a page
+		// whose health module is missing or older still formats, it just
+		// says nothing about FAT32.
+		const H = window.MajesticSdHealth;
+		const hasAdvice = !!(H && typeof H.formatAdvice === 'function');
+		const fss = Array.isArray(state.mkfs) ? state.mkfs : ['vfat'];
 		sel.innerHTML = fss.map(f => '<option value="' + f + '">' + f.toUpperCase() + (f === 'vfat' ? ' (FAT32)' : '') + '</option>').join('');
+		// FAT32 stays on offer -- a card that must be read on a PC, or an image
+		// with no exFAT at all -- but it is not the default on a card this
+		// camera may not be able to check after a power cut, and choosing it
+		// says why.
+		const adv = hasAdvice ? H.formatAdvice(state) : { first: fss[0] || '', none: !fss.length };
+		if (adv.first) sel.value = adv.first;
+		const advice = $('#sd-format-advice');
+		const mb = (kb) => Math.round(kb / 1024) + ' MB';
+		const paintAdvice = () => {
+			if (!advice) return;
+			if (adv.none) {
+				advice.innerHTML = mjNotice('warn', '<b>This camera cannot format a card.</b> ' +
+					'It has no formatter for a filesystem its kernel can mount.');
+				return;
+			}
+			advice.innerHTML = (sel.value === 'vfat' && adv.fatTooBig)
+				? mjNotice('warn', '<b>A FAT32 card this size may not be checked after a power cut.</b> ' +
+					'Checking it needs about ' + mb(adv.needKb) + ' of memory, an estimate that is more than ' +
+					'this camera (' + mb(adv.memTotalKb) + ' in all) is likely to have free at boot, so the ' +
+					'firmware may skip the check and mount a damaged card as it is. ' +
+					(adv.exfat ? 'exFAT on the same card needs a small fraction of that.' : 'A smaller card needs less.'))
+				: '';
+		};
+		sel.onchange = paintAdvice;
+		paintAdvice();
 		log.classList.add('d-none'); log.textContent = ''; st.textContent = '';
 		// Name what is about to go, where the camera knows. "Everything on the
 		// card" is true and abstract; "the 24.1 GB of recordings on this card"
@@ -1321,15 +1352,15 @@
 		// Re-armed on every open, so a dialog closed and reopened asks again.
 		if (ack) {
 			ack.checked = false;
-			ack.onchange = () => { go.disabled = !ack.checked; };
+			ack.onchange = () => { go.disabled = adv.none || !ack.checked; };
 		}
-		go.disabled = !!ack;
+		go.disabled = adv.none || !!ack;
 		go.textContent = 'Format';
 		const modal = bootstrap.Modal.getOrCreateInstance('#sd-format');
 		// No confirm() box: the acknowledgement is in the dialog the press was
 		// launched from, where it can name what is being erased.
 		go.onclick = () => {
-			if (ack && !ack.checked) return;
+			if (adv.none || (ack && !ack.checked)) return;
 			go.disabled = true; st.textContent = 'Formatting… do not power off';
 			op({ op: 'format', fs: sel.value }).then(r => {
 				st.textContent = r.ok ? 'Done' : ('Failed: ' + (r.error || ''));

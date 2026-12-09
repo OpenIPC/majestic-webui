@@ -539,13 +539,62 @@ card_rating() {
 # the active target partition/device and its conventional mount point
 target() { if [ -b "${DEV}p1" ]; then printf '%sp1' "$DEV"; else printf '%s' "$DEV"; fi; }
 
+# Whether the running kernel can mount $1, now or once its module is loaded.
+# Fourteen DVR images ship exfatprogs without an exFAT driver; offering exFAT
+# there formats a card the camera then cannot mount.
+kernel_fs() {
+	grep -qw "$1" /proc/filesystems 2>/dev/null && return 0
+	[ -n "$(find /lib/modules -name "$1.ko*" 2>/dev/null | head -n 1)" ]
+}
+
+# The same, made true: a module on the image is only a promise until it is
+# loaded, so a format loads it and checks it registered BEFORE it erases
+# anything.
+kernel_fs_ready() {
+	grep -qw "$1" /proc/filesystems 2>/dev/null && return 0
+	modprobe "$1" >/dev/null 2>&1
+	grep -qw "$1" /proc/filesystems 2>/dev/null
+}
+
 mkfs_list() {
 	out=""
 	for fs in vfat ext4 exfat; do
-		command -v "mkfs.$fs" >/dev/null 2>&1 && out="$out${out:+,}\"$fs\""
+		command -v "mkfs.$fs" >/dev/null 2>&1 && kernel_fs "$fs" && out="$out${out:+,}\"$fs\""
 	done
 	printf '%s' "$out"
 }
+
+mem_total_kb() { awk '/^MemTotal:/ { print $2; exit }' /proc/meminfo 2>/dev/null; }
+
+# What fsck.fat needs to check the FAT on $1, in KB: about 8 bytes a cluster
+# and a margin for the files, read from the boot sector the card actually has
+# rather than the one this page would have written. The firmware's pre-mount
+# check gates on the same figure. Nothing -- not a guess -- when the sector
+# cannot be read whole or its geometry does not add up.
+fat_check_kb() {
+	od -An -tu1 -N 64 "$1" 2>/dev/null | awk '
+		{ for (i = 1; i <= NF; i++) b[n++] = $i }
+		END {
+			if (n < 64) exit
+			bps = b[11] + 256 * b[12]; spc = b[13]; rsvd = b[14] + 256 * b[15]; nf = b[16]
+			root = b[17] + 256 * b[18]; tot = b[19] + 256 * b[20]; fz = b[22] + 256 * b[23]
+			if (!tot) tot = b[32] + 256 * b[33] + 65536 * b[34] + 16777216 * b[35]
+			if (!fz) fz = b[36] + 256 * b[37] + 65536 * b[38] + 16777216 * b[39]
+			if (bps != 512 && bps != 1024 && bps != 2048 && bps != 4096) exit
+			if (!spc || !nf || !fz || !tot) exit
+			cl = int((tot - rsvd - nf * fz - int((root * 32 + bps - 1) / bps)) / spc)
+			if (cl > 0) printf "%d\n", int(cl / 128) + 4096
+		}'
+}
+
+# KB of memory free now, or nothing when it cannot be told.
+mem_avail_kb() {
+	awk '/^MemAvailable:/ { a = $2 } /^MemFree:/ { f = $2 }
+		END { if (a != "") print a; else if (f != "") print f }' /proc/meminfo 2>/dev/null
+}
+
+# Whether this camera could format a card as exFAT and mount it afterwards.
+can_exfat() { command -v mkfs.exfat >/dev/null 2>&1 && kernel_fs exfat; }
 
 get_info() {
 	# The mountpoint is reported even with no card in the slot, because the
@@ -617,6 +666,8 @@ get_info() {
 	printf '%s' "$(scan_frag "$PROBE_FILE" probe)"
 	printf '"scanRunning":%s,' "$([ -n "$(scan_pid)" ] && echo true || echo false)"
 	printf '"canScan":%s,' "$([ -n "$(sdscan_bin)" ] && echo true || echo false)"
+	mt=$(mem_total_kb)
+	printf '"memTotalKb":%s,' "${mt:-null}"
 	printf '"health":"%s","fsErrors":[%s],"mkfs":[%s]}' "$health" "$errs" "$(mkfs_list)"
 }
 
@@ -689,6 +740,7 @@ do_format() {
 	fs="${POST_fs:-vfat}"
 	case "$fs" in vfat|ext4|exfat) ;; *) err="unsupported filesystem"; return;; esac
 	command -v "mkfs.$fs" >/dev/null 2>&1 || { err="mkfs.$fs not installed"; return; }
+	kernel_fs_ready "$fs" || { err="this camera's kernel cannot mount $fs"; return; }
 	umount "$MNT" 2>/dev/null; umount "${DEV}p1" 2>/dev/null; umount "$DEV" 2>/dev/null
 	# Always write the table. Format means erase, so there is no state of the
 	# card that makes writing one wrong — and deciding *not* to write it was a
@@ -832,7 +884,8 @@ mount_after_format() {
 		mountpoint -q "$MNT" && return 0
 		if ensure_node; then
 			mkdir -p "$MNT" 2>/dev/null
-			o=$(mount "${DEV}p1" "$MNT" 2>&1)
+			# The type just written, not -t auto: see MOUNT_FSTYPES below.
+			o=$(mount -t "$fs" "${DEV}p1" "$MNT" 2>&1)
 			mountpoint -q "$MNT" && return 0
 		fi
 		sleep 1
@@ -915,14 +968,54 @@ do_fsck() {
 	[ -n "$fs" ] || { err="no filesystem could be identified on the card — there is nothing to repair"; return; }
 	command -v "fsck.$fs" >/dev/null 2>&1 || {
 		err="this firmware has no fsck.$fs — the card cannot be repaired here"; return; }
+	# fsck.fat holds the whole FAT in memory, and the OOM killer stopping it half
+	# way through a repair leaves the card worse than it found it. Asked before
+	# the card is taken offline, so a refusal costs nothing. exFAT's checker
+	# needs under a megabyte on any card a camera takes.
+	if [ "$fs" = vfat ]; then
+		need=$(fat_check_kb "$t")
+		avail=$(mem_avail_kb)
+		if [ -z "$need" ]; then
+			err="the card's FAT could not be read, so the memory its check needs is unknown; not checking it"
+			return
+		fi
+		if [ -z "$avail" ]; then
+			err="free memory could not be determined, so this check might not fit; not checking it"
+			return
+		fi
+		if [ "$need" -gt "$avail" ]; then
+			if can_exfat; then
+				err="checking this FAT32 card needs about $((need / 1024)) MB of memory and $((avail / 1024)) MB is free; exFAT on the same card needs a small fraction of that"
+			else
+				err="checking this FAT32 card needs about $((need / 1024)) MB of memory and $((avail / 1024)) MB is free; check it on a computer instead"
+			fi
+			return
+		fi
+	fi
 	# The check needs the card offline, but leaving it that way turns a repair
 	# into a second outage — a camera that was recording would go on not
 	# recording until somebody noticed the Mount button. So put it back exactly
 	# where it was, and only if it was mounted to begin with.
 	was=$(awk -v d="$t" '$1==d{print $2; exit}' /proc/mounts)
-	umount "$t" 2>/dev/null
-	logln "# fsck.$fs $t"
-	o=$(fsck -t "$fs" -y "$t" 2>&1); rc=$?
+	# A repair that writes as it goes (-w) must never meet a mounted card: the
+	# kernel would be using the FAT it rewrites. A card still busy -- recording
+	# that has not let go -- is left alone and said so.
+	if [ -n "$was" ]; then
+		o=$(umount "$t" 2>&1)
+		if awk -v d="$t" '$1==d{f=1} END{exit !f}' /proc/mounts; then
+			err="the card is in use and could not be taken offline: $(first_line "${o:-busy}")"
+			return
+		fi
+	fi
+	# fsck.fat queues every repair in memory until the end unless told to write
+	# each as it is made (-w), which the figure above leaves out.
+	if [ "$fs" = vfat ]; then
+		logln "# fsck.$fs -a -w $t"
+		o=$(fsck.$fs -a -w "$t" 2>&1); rc=$?
+	else
+		logln "# fsck.$fs $t"
+		o=$(fsck -t "$fs" -y "$t" 2>&1); rc=$?
+	fi
 	logln "$o"
 	if [ -n "$was" ]; then
 		logln "# mount $t $was"

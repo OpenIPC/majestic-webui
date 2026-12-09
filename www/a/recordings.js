@@ -2302,6 +2302,8 @@
 		switch (d.health) {
 		case 'unformatted':
 		case 'unreadable':
+			// A camera with nothing it can format to has no button to offer.
+			if (!fixFs()) return null;
 			// "unreadable" may be a filesystem this camera cannot read rather
 			// than an empty card, so the warning is as blunt for it as for a
 			// blank one — in both cases what is on the card does not survive.
@@ -2323,9 +2325,14 @@
 	// far `mkfs` is exactly ["vfat"]. Where a firmware really does ship more,
 	// vfat stays the pick: it is the one every card reader, phone and laptop
 	// can read, which is what someone pulling the card out actually needs.
+	// The filesystem the one-press fix formats to: the SD-card page's own
+	// choice, which is exFAT on a card this camera could not check as FAT32
+	// after a power cut. Empty when the camera can format nothing at all.
 	function fixFs() {
-		const l = (state.card && state.card.mkfs) || [];
-		return l.indexOf('vfat') >= 0 ? 'vfat' : (l[0] || 'vfat');
+		const H = window.MajesticSdHealth;
+		if (H && typeof H.formatAdvice === 'function') return H.formatAdvice(state.card).first;
+		const l = (state.card && Array.isArray(state.card.mkfs)) ? state.card.mkfs : ['vfat'];
+		return l.indexOf('vfat') >= 0 ? 'vfat' : (l[0] || '');
 	}
 
 	function fixButton(fix) {

@@ -11,6 +11,7 @@
 		<% notice danger '<b>This erases everything on the card.</b> Make a backup first.' %>
 		<label class="form-label mj-cap" for="sd-format-fs">Filesystem</label>
 		<select id="sd-format-fs" class="form-select"></select>
+		<div id="sd-format-advice" class="mt-2"></div>
 		<%# What a format does, in the order it does it. The capacity check runs
 		    FIRST and is the step that catches a card which is not the size it
 		    claims -- which is why the health panel points at Format for a card
