@@ -564,9 +564,10 @@
 	// read-only and recording stops.
 	//
 	// The cluster size is the one mkfs.fat picks, which is Microsoft's table.
-	// The budget is half of MemTotal, because the check runs at boot, before
-	// majestic: an NT98566 with 40 MB had 24 MB free at that moment. With no
-	// MemTotal there is no claim to make, and no warning.
+	// The budget is half of MemTotal: an estimate, and a cautious one, of what
+	// is free at boot, before majestic -- an NT98566 with 40 MB had 24 MB then.
+	// It chooses a default and nothing more. With no MemTotal there is no
+	// claim to make, and no warning.
 	function fatCheckKb(size) {
 		if (typeof size !== 'number' || !isFinite(size) || size <= 0) return 0;
 		var G = 1073741824;
@@ -575,16 +576,30 @@
 		return Math.floor(size / cl / 128) + 4096;
 	}
 
+	// The filesystems this camera can format and then mount. The camera's own
+	// list is authoritative even when it is empty; only a reply that has no
+	// list at all falls back to FAT32.
+	function formatChoices(s) {
+		s = s || {};
+		return Array.isArray(s.mkfs) ? s.mkfs.slice() : ['vfat'];
+	}
+
 	function formatAdvice(s) {
 		s = s || {};
-		var fss = (s.mkfs && s.mkfs.length) ? s.mkfs : ['vfat'];
-		var need = fatCheckKb(s.sizeBytes);
+		var fss = formatChoices(s);
+		// mkfs gets the partition, which fdisk starts 1 MiB in. Just over a
+		// cluster-size boundary the two land in different tiers, so the larger
+		// of the two figures is the one that counts.
+		var need = typeof s.sizeBytes === 'number' && s.sizeBytes > 1048576
+			? Math.max(fatCheckKb(s.sizeBytes), fatCheckKb(s.sizeBytes - 1048576))
+			: fatCheckKb(s.sizeBytes);
 		var total = typeof s.memTotalKb === 'number' && s.memTotalKb > 0 ? s.memTotalKb : 0;
 		var budget = Math.floor(total / 2);
 		var tooBig = fss.indexOf('vfat') >= 0 && need > 0 && budget > 0 && need > budget;
 		var exfat = fss.indexOf('exfat') >= 0;
 		return {
-			first: tooBig && exfat ? 'exfat' : fss[0],
+			first: fss.length ? (tooBig && exfat ? 'exfat' : fss[0]) : '',
+			none: !fss.length,
 			fatTooBig: tooBig, needKb: need, memTotalKb: total, exfat: exfat,
 		};
 	}
@@ -592,7 +607,8 @@
 	var api = {
 		verdict: verdict, keeping: keeping, stores: stores, reads: reads,
 		written: written, provenance: provenance, vendorOf: vendorOf,
-		bytes: bytes, fatCheckKb: fatCheckKb, formatAdvice: formatAdvice,
+		bytes: bytes, fatCheckKb: fatCheckKb, formatChoices: formatChoices,
+		formatAdvice: formatAdvice,
 	};
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticSdHealth = api;

@@ -48,4 +48,21 @@ check('no FAT32 on offer: nothing to flag', a.fatTooBig === false && a.first ===
 a = H.formatAdvice({});
 check('an empty state still answers', a.first === 'vfat' && a.fatTooBig === false);
 
+group('the camera\'s list is authoritative');
+// An explicit empty list is the camera saying it can format nothing it could
+// then mount -- not a missing field to paper over with FAT32.
+a = H.formatAdvice({ mkfs: [], sizeBytes: 128 * G, memTotalKb: NT98566 });
+check('empty list: nothing offered', a.first === '' && a.none === true);
+check('empty list: no FAT32 warning either', a.fatTooBig === false);
+check('no list at all: FAT32, as before', H.formatChoices({}).join() === 'vfat');
+check('the list is copied, not shared', (() => { const s = { mkfs: ['exfat'] }; H.formatChoices(s).push('x'); return s.mkfs.length === 1; })());
+
+group('mkfs sees the partition, 1 MiB smaller than the card');
+// A card a hair over 8 GiB is in the 8 KiB tier; its partition, 1 MiB less,
+// is in the 4 KiB tier with twice the clusters. The larger figure counts.
+const justOver8 = 8 * G + 512 * 1024;
+a = H.formatAdvice({ mkfs: ['vfat', 'exfat'], sizeBytes: justOver8, memTotalKb: NT98566 });
+check('the partition\'s tier is the one estimated', a.needKb === H.fatCheckKb(justOver8 - 1048576), String(a.needKb));
+check('...and it is the larger one', a.needKb > H.fatCheckKb(justOver8));
+
 done();

@@ -137,6 +137,7 @@ hide_title=1
 <script src="/a/mjcrypto.js"></script>
 <script src="/a/mp4crypt.js"></script>
 <script src="/a/reckeys.js"></script>
+<script src="/a/sdcard-health.js" defer></script>
 <script src="/a/recordings.js" defer></script>
 
 <%in p/footer.cgi %>
