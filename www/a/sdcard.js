@@ -1309,6 +1309,25 @@
 		const ack = $('#sd-format-ack'), ackTxt = $('#sd-format-ack-txt');
 		const fss = (state.mkfs && state.mkfs.length) ? state.mkfs : ['vfat'];
 		sel.innerHTML = fss.map(f => '<option value="' + f + '">' + f.toUpperCase() + (f === 'vfat' ? ' (FAT32)' : '') + '</option>').join('');
+		// FAT32 stays on offer -- a card that must be read on a PC, or an image
+		// with no exFAT at all -- but it is not the default on a card this
+		// camera could not check after a power cut, and choosing it says why.
+		const adv = window.MajesticSdHealth.formatAdvice(state);
+		sel.value = adv.first;
+		const advice = $('#sd-format-advice');
+		const mb = (kb) => Math.round(kb / 1024) + ' MB';
+		const paintAdvice = () => {
+			if (!advice) return;
+			advice.innerHTML = (sel.value === 'vfat' && adv.fatTooBig)
+				? mjNotice('warn', '<b>This camera cannot check a FAT32 card this size after a power cut.</b> ' +
+					'Checking it needs about ' + mb(adv.needKb) + ' of memory, more than the camera can spare at boot ' +
+					'(it has ' + mb(adv.memTotalKb) + ' in all), so a damaged card is mounted as it is until the ' +
+					'kernel turns it read-only and recording stops. ' +
+					(adv.exfat ? 'exFAT on the same card needs under 1 MB to check.' : 'A smaller card avoids this.'))
+				: '';
+		};
+		sel.onchange = paintAdvice;
+		paintAdvice();
 		log.classList.add('d-none'); log.textContent = ''; st.textContent = '';
 		// Name what is about to go, where the camera knows. "Everything on the
 		// card" is true and abstract; "the 24.1 GB of recordings on this card"

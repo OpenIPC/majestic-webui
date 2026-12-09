@@ -552,10 +552,47 @@
 		};
 	}
 
+	// What a format should offer first, and what to say about FAT32.
+	//
+	// A card that loses power while mounted is checked at the next boot, before
+	// it is mounted, but only when the check fits in memory: an fsck the OOM
+	// killer stops half way through a repair is worse than none. fsck.fat holds
+	// about 8 bytes per cluster -- 37 MB for a 128 GiB card -- and fsck.exfat
+	// three bitmaps of a bit each, under 1 MB for the same card. On a 48 MB
+	// camera that is the difference between a card that is repaired after a
+	// power cut and one that is mounted damaged until the kernel turns it
+	// read-only and recording stops.
+	//
+	// The cluster size is the one mkfs.fat picks, which is Microsoft's table.
+	// The budget is half of MemTotal, because the check runs at boot, before
+	// majestic: an NT98566 with 40 MB had 24 MB free at that moment. With no
+	// MemTotal there is no claim to make, and no warning.
+	function fatCheckKb(size) {
+		if (typeof size !== 'number' || !isFinite(size) || size <= 0) return 0;
+		var G = 1073741824;
+		var cl = size > 32 * G ? 32768 : size > 16 * G ? 16384 : size > 8 * G ? 8192
+			: size > 260 * 1048576 ? 4096 : 512;
+		return Math.floor(size / cl / 128) + 4096;
+	}
+
+	function formatAdvice(s) {
+		s = s || {};
+		var fss = (s.mkfs && s.mkfs.length) ? s.mkfs : ['vfat'];
+		var need = fatCheckKb(s.sizeBytes);
+		var total = typeof s.memTotalKb === 'number' && s.memTotalKb > 0 ? s.memTotalKb : 0;
+		var budget = Math.floor(total / 2);
+		var tooBig = fss.indexOf('vfat') >= 0 && need > 0 && budget > 0 && need > budget;
+		var exfat = fss.indexOf('exfat') >= 0;
+		return {
+			first: tooBig && exfat ? 'exfat' : fss[0],
+			fatTooBig: tooBig, needKb: need, memTotalKb: total, exfat: exfat,
+		};
+	}
+
 	var api = {
 		verdict: verdict, keeping: keeping, stores: stores, reads: reads,
 		written: written, provenance: provenance, vendorOf: vendorOf,
-		bytes: bytes,
+		bytes: bytes, fatCheckKb: fatCheckKb, formatAdvice: formatAdvice,
 	};
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticSdHealth = api;
