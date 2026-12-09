@@ -2009,8 +2009,10 @@
 			'<input type="range" id="lamp-duty" min="0" max="100" step="1"' +
 			' aria-label="Lamp brightness, percent">' +
 			'<output for="lamp-duty" id="lamp-duty-out"></output>' +
+			// Auto carries the LED its neighbours do (#787): lit while the
+			// camera chooses, a hollow ring while the slider holds it.
 			'<button type="button" class="mj-hrt-auto" id="lamp-duty-auto"' +
-			' aria-pressed="true">Auto</button>' +
+			' aria-pressed="true"><span class="mj-led"></span>Auto</button>' +
 			'</span>' +
 			'</span>' +
 			// A sentence in a bar that cannot wrap: on the picture it truncates
@@ -2614,8 +2616,9 @@
 		}
 		function wireDuty() {
 			const range = dutyRange, auto = dutyAuto, out = dutyOut;
-			dim.title = 'Lamp brightness. Moving it holds the lamp there, day or '
-				+ 'night, while this page is open; Auto gives it back to the camera.';
+			dim.title = 'Lamp brightness. Grey while Auto lets the camera choose; '
+				+ 'moving it holds the lamp there, day or night, while this page '
+				+ 'is open, and Auto gives it back.';
 			// Set once the view is going: nothing queued may go out after it.
 			let gone = false;
 			// The view went with a write on the wire: give the hold back when

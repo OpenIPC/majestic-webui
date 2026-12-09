@@ -2591,9 +2591,10 @@ button.mj-osd-chip,
 }
 
 /* The lamp's brightness beside its switches: a slider, the percent it reads,
-   and Auto, lit while the camera chooses. Held, the readout turns amber, the
-   lamp's colour, so a brightness pinned from here is told apart from the
-   camera's own at a glance. */
+   and Auto, lit while the camera chooses. Held, the slider and the readout
+   are amber, the lamp's colour; under Auto the slider is grey, a reading of
+   what the camera chose rather than a setting, until a pointer or the keyboard
+   reaches for it (#787). */
 .mj-hrt-dim {
 	display: inline-flex;
 	align-items: center;
@@ -2613,6 +2614,11 @@ button.mj-osd-chip,
 	accent-color: var(--bs-warning);
 }
 
+.mj-hrt-dim:not(.mj-hrt-held) input[type="range"]:not(:hover):not(:focus-visible):not(:active) {
+	accent-color: #6c727d;
+	opacity: 0.7;
+}
+
 .mj-hrt-dim output {
 	min-width: 2.6rem;
 	text-align: right;
@@ -2624,6 +2630,9 @@ button.mj-osd-chip,
 }
 
 .mj-hrt-auto {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.45rem;
 	padding: 0.3rem 0.6rem;
 	border: 0;
 	border-radius: var(--bs-border-radius-sm);
@@ -2642,6 +2651,12 @@ button.mj-osd-chip,
 .mj-hrt-auto[aria-pressed="true"] {
 	background: rgba(255, 255, 255, 0.1);
 	color: #fff;
+}
+
+/* A mode, like Night: the primary colour, not the lamp's amber. */
+.mj-hrt-auto[aria-pressed="true"] .mj-led {
+	background: var(--bs-primary);
+	box-shadow: 0 0 8px var(--bs-primary);
 }
 
 .mj-hud-btn {
