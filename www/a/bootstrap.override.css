@@ -2594,7 +2594,9 @@ button.mj-osd-chip,
    and Auto, lit while the camera chooses. Held, the slider and the readout
    are amber, the lamp's colour; under Auto the slider is grey, a reading of
    what the camera chose rather than a setting, until a pointer or the keyboard
-   reaches for it (#787). */
+   reaches for it. Before the camera has said either (mj-hrt-unknown: the first
+   poll, or firmware that does not report the lamp's duty), Auto is unlit and
+   the slider grey, so the bar claims neither. */
 .mj-hrt-dim {
 	display: inline-flex;
 	align-items: center;
