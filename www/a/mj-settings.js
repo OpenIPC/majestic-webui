@@ -2005,12 +2005,16 @@
 				.replace('<label ', '<label hidden ') +
 			// The dimmable lamp's brightness, held from here while the page is
 			// open (wireRuntime). Hidden until the config names a PWM lamp.
-			'<span class="mj-hrt-dim" id="mj-lamp-dim" hidden>' +
+			// Neither Auto nor held until the camera says which (showDuty()):
+			// mj-hrt-unknown, Auto unlit.
+			'<span class="mj-hrt-dim mj-hrt-unknown" id="mj-lamp-dim" hidden>' +
 			'<input type="range" id="lamp-duty" min="0" max="100" step="1"' +
 			' aria-label="Lamp brightness, percent">' +
 			'<output for="lamp-duty" id="lamp-duty-out"></output>' +
+			// Auto carries the LED its neighbours do: lit while the camera
+			// chooses, a hollow ring while the slider holds it.
 			'<button type="button" class="mj-hrt-auto" id="lamp-duty-auto"' +
-			' aria-pressed="true">Auto</button>' +
+			' aria-pressed="false"><span class="mj-led"></span>Auto</button>' +
 			'</span>' +
 			'</span>' +
 			// A sentence in a bar that cannot wrap: on the picture it truncates
@@ -2611,11 +2615,14 @@
 			if (dutyOut) dutyOut.textContent = r.pct + '%';
 			if (dutyAuto) dutyAuto.setAttribute('aria-pressed', r.held ? 'false' : 'true');
 			dim.classList.toggle('mj-hrt-held', r.held);
+			// A reading: from here the bar says who holds the lamp.
+			dim.classList.remove('mj-hrt-unknown');
 		}
 		function wireDuty() {
 			const range = dutyRange, auto = dutyAuto, out = dutyOut;
-			dim.title = 'Lamp brightness. Moving it holds the lamp there, day or '
-				+ 'night, while this page is open; Auto gives it back to the camera.';
+			dim.title = 'Lamp brightness. Grey while Auto lets the camera choose; '
+				+ 'moving it holds the lamp there, day or night, while this page '
+				+ 'is open, and Auto gives it back.';
 			// Set once the view is going: nothing queued may go out after it.
 			let gone = false;
 			// The view went with a write on the wire: give the hold back when
