@@ -33,6 +33,19 @@
 // not flag is the one case this end asks, and no more than once per three
 // seconds, which is the camera's own limit for drop-driven requests.
 //
+// A CHANNEL THAT STAYS OPEN AND CARRIES LITTLE. A channel that dies is
+// easy: it closes, and the consumer goes to the socket. One that stays open
+// while most frames never make it — a path too thin for the stream, a camera
+// too busy to keep up with the crypto — leaves the picture frozen between
+// keyframes indefinitely, with nothing ever ending. So the feed judges what
+// it delivered: over the last ten seconds, a frame that arrived and could be
+// decoded is usable, and one lost in a hole, or arriving after a hole before
+// the keyframe that mends it, is not. When more than half were not, for a
+// whole window, the feed ends as `loss` and the consumer takes the socket.
+// Ten seconds of nothing arriving at all ends it the same way. Neither is
+// remembered past this page: the next load tries the channel again, since a
+// congested minute says nothing about the camera.
+//
 // WHAT IS REMEMBERED. A camera without the support answers the data
 // section with port 0, and that is read off the answer text before it is
 // applied — one round trip, then the WebSocket. That and the other ways of
@@ -69,6 +82,12 @@ window.MajesticDataChannel = (function () {
 	const MAX_PARTS = 64;
 	const MAX_MESSAGE_BYTES = 4 << 20;
 	const STATS_MS = 1000;
+	// Sustained loss, judged over a window (see above). A window must have
+	// seen at least LOSS_MIN_FRAMES frames, so a 1 fps stream is judged on
+	// what it had to say, not on two frames.
+	const LOSS_WINDOW_MS = 10000;
+	const LOSS_SHARE = 0.5;
+	const LOSS_MIN_FRAMES = 10;
 
 	// Blocked for this page's lifetime: a channel that failed after it had
 	// carried a picture. Not remembered — the next load tries again.
@@ -163,6 +182,34 @@ window.MajesticDataChannel = (function () {
 		};
 	}
 
+	// What the feed delivered over the last `windowMs`, frame by frame:
+	// frame(at, missed, usable) records one arrival — `missed` frames lost in
+	// the hole before it, and whether it could be decoded — and answers
+	// whether the window, fully observed, lost more than `share` of what it
+	// was sent. No timers: it is judged as frames arrive.
+	function lossJudge(windowMs, share, minFrames) {
+		const seen = [];
+		let firstAt = null, usable = 0, lost = 0;
+		return {
+			frame(at, missed, ok) {
+				if (firstAt === null) firstAt = at;
+				seen.push([at, ok ? 1 : 0, missed + (ok ? 0 : 1)]);
+				usable += ok ? 1 : 0; lost += missed + (ok ? 0 : 1);
+				while (seen.length && seen[0][0] <= at - windowMs) {
+					const o = seen.shift();
+					usable -= o[1]; lost -= o[2];
+				}
+				if (at - firstAt < windowMs) return false;
+				const total = usable + lost;
+				return total >= minFrames && lost > total * share;
+			},
+			share() {
+				const total = usable + lost;
+				return total ? lost / total : 0;
+			},
+		};
+	}
+
 	// The camera answered the data section with port 0: a daemon without
 	// the support. Read off the text, before setRemoteDescription: one
 	// round trip, and no session to tear down.
@@ -222,6 +269,11 @@ window.MajesticDataChannel = (function () {
 		let idrRequests = 0, lastIdrAt = 0, gotMessage = false;
 		let rttMs = null, cam = {}, camAt = 0, served = null, lastQueueMs = 0, keyframes = 0;
 		const parts = reassembler();
+		// Sustained loss: what was delivered, and whether the picture is
+		// waiting for a keyframe since the last hole. `silenceTimer` ends a
+		// feed that stopped carrying anything at all.
+		const loss = lossJudge(LOSS_WINDOW_MS, LOSS_SHARE, LOSS_MIN_FRAMES);
+		let broken = false, silenceTimer = null;
 
 		function stats() {
 			const ps = parts.stats();
@@ -231,6 +283,7 @@ window.MajesticDataChannel = (function () {
 				seqGaps: seqGaps, camGaps: camGaps, late: late, idrRequests: idrRequests,
 				partsReassembled: ps.partsReassembled, partsDropped: ps.partsDropped,
 				rttMs: rttMs, queueMs: lastQueueMs, cam: cam, served: served,
+				lossShare: loss.share(),
 				clock: clockOf(cam, camAt),
 			};
 		}
@@ -240,7 +293,7 @@ window.MajesticDataChannel = (function () {
 		function finish(reason) {
 			if (ended) return;
 			ended = true;
-			clearTimeout(openTimer); clearTimeout(firstTimer); clearInterval(statsTimer);
+			clearTimeout(openTimer); clearTimeout(firstTimer); clearTimeout(silenceTimer); clearInterval(statsTimer);
 			if (restart) { restart.stop(); restart = null; }
 			if (dc) { try { dc.onopen = dc.onmessage = dc.onclose = dc.onerror = null; dc.close(); } catch (e) {} dc = null; }
 			if (pc) { try { pc.onicecandidate = pc.oniceconnectionstatechange = null; pc.close(); } catch (e) {} pc = null; }
@@ -315,8 +368,20 @@ window.MajesticDataChannel = (function () {
 					if (holes.delete(m.seq)) framesMissed--;
 					return;
 				}
+				// Judged before the frame is passed on, so the frame that
+				// tips the window is the last this feed delivers.
+				const missed = lastSeq ? m.seq - lastSeq - 1 : 0;
+				if (missed > 0) broken = true;
+				if (meta.key) broken = false;
 				frames++;
 				lastSeq = m.seq;
+				clearTimeout(silenceTimer);
+				silenceTimer = setTimeout(function () { finish('loss'); }, LOSS_WINDOW_MS);
+				if (loss.frame(Date.now(), missed, !broken)) {
+					trace('data-channel feed losing', Math.round(loss.share() * 100) + '%');
+					finish('loss');
+					return;
+				}
 			}
 			if (feed.onmeta) feed.onmeta(meta);
 			if (!feed.onmessage) return;
@@ -422,6 +487,7 @@ window.MajesticDataChannel = (function () {
 		durable: durable,
 		unwrap: unwrap,
 		reassembler: reassembler,
+		lossJudge: lossJudge,
 		sdpDeclined: sdpDeclined,
 		clockOf: clockOf,
 		KIND_INIT_JSON: KIND_INIT_JSON, KIND_INIT_SEG: KIND_INIT_SEG,

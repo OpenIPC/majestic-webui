@@ -101,6 +101,8 @@ window.MajesticWasm = (function () {
 		// this player once it failed, after which the worker holds its own
 		// socket the way it always did.
 		let feedObj = null, dcBlocked = false, feedName = 'websocket';
+		// Why the channel ended, for the page's word on which feed is in use.
+		let dcEnded = null;
 		function wsUrl(n) {
 			const proto = location.protocol === 'https:' ? 'wss' : 'ws';
 			const ep = window.MajesticSignal && window.MajesticSignal.endpoint
@@ -135,9 +137,10 @@ window.MajesticWasm = (function () {
 				if (m && m.kind === 3 && m.gap) worker.postMessage({ type: 'gap' });
 				worker.postMessage({ type: 'msg', data: e.data, kind: m ? m.kind : undefined }, [e.data]);
 			};
-			f.onclose = function () {
+			f.onclose = function (ev) {
 				if (feedObj !== f) return;
 				feedObj = null;
+				dcEnded = (ev && ev.reason) || 'closed';
 				// The channel is gone: the worker takes its own socket from
 				// here, with its own ladder, and this player does not try
 				// the channel again. The reconnect budget in the chain is
@@ -263,7 +266,7 @@ window.MajesticWasm = (function () {
 						// The feed and what it measured — absent on a socket,
 						// not zero — and the worker's capture-to-paint lag from
 						// the fragments' producer reference times.
-						feed: feedName,
+						feed: feedName, dcEnded: dcEnded,
 						lag: s.lag, lagMs: s.lagMs, gaps: s.gaps, awaitingRap: s.awaitingRap,
 						dc: feedObj && feedObj.stats ? feedObj.stats() : undefined,
 					});

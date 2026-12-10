@@ -107,6 +107,10 @@ window.MajesticVideo = (function () {
 		// open takes the WebSocket, with no reconnect counted: the camera
 		// was never unreachable, only that path was.
 		let feed = 'websocket', dcBlocked = false;
+		// Why the channel ended on this player, when it did: the page says so
+		// where it says which feed is in use, since `loss` is a fallback the
+		// viewer would otherwise only see as the picture getting better.
+		let dcEnded = null;
 		// Frames dropped between a gap and the keyframe that mends it, and
 		// the lag samples the fragments' producer reference times gave.
 		let discarded = 0, awaitKey = false;
@@ -784,11 +788,12 @@ window.MajesticVideo = (function () {
 				}
 				onBinary(e.data);
 			};
-			sock.onclose = function () {
+			sock.onclose = function (ev) {
 				if (ws !== sock) return;
 				ws = null;
 				if (closed) return;
 				if (feed === 'datachannel') {
+					dcEnded = (ev && ev.reason) || 'closed';
 					// The channel is gone, for whatever reason: not a
 					// reconnect, which counts toward `unreachable`, but the
 					// same open over the socket, now. The camera was never
@@ -890,7 +895,7 @@ window.MajesticVideo = (function () {
 		// the finding.
 		function statsTick() {
 			if (!started || closed) return;
-			const s = { transport: 'mse', feed: feed, rxBytes: rxBytes, stalls: stallCount, discarded: discarded };
+			const s = { transport: 'mse', feed: feed, rxBytes: rxBytes, stalls: stallCount, discarded: discarded, dcEnded: dcEnded };
 			// Capture-to-arrival from the fragments' producer reference times,
 			// when the camera sends them: the summary and the raw samples
 			// since the last tick, for whoever wants its own percentiles.
