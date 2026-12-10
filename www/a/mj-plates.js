@@ -51,8 +51,20 @@
 	// where it does not say). Null for no country, and for anything that is
 	// not a country's code: it is drawn as is, so only a code passes.
 	const REGION = /^[a-z]{2}(-[a-z0-9]{1,3})?$/;
+	// Whether two letters are a country's: the browser names it (an
+	// unassigned code, XX, has no name, and ZZ is "Unknown Region"). A
+	// browser without the names lets the code stand.
+	function assigned(cc) {
+		try {
+			const n = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }).of(cc);
+			return !!n && cc !== 'ZZ';
+		} catch (e) {
+			return true;
+		}
+	}
 	function region(v) {
-		if (!v || typeof v !== 'object' || typeof v.code !== 'string' || !REGION.test(v.code)) return null;
+		if (!v || typeof v !== 'object' || typeof v.code !== 'string' || !REGION.test(v.code) ||
+			!assigned(v.code.slice(0, 2).toUpperCase())) return null;
 		return { code: v.code, conf: typeof v.conf === 'number' && v.conf >= 0 && v.conf <= 100 ? v.conf : null };
 	}
 
@@ -536,9 +548,9 @@
 		if (d.country) {
 			const c = d.country;
 			from.appendChild(node('p', null, 'Country: ' + (c.name ? c.name + ' (' + c.code + ')' : c.code) +
-				(c.conf !== null ? ', ' + c.conf + '% sure' : '') + '. Told from the plate\'s look, its colours, ' +
-				'font and layout, over every read of the vehicle, and weighed by whether the number fits ' +
-				'that country\'s plate formats.'));
+				(c.conf !== null ? ', ' + c.conf + '% sure' : '') + '. The plate model\'s guess from how the plate ' +
+				'looks' + (d.source && !d.fallback ? ', over the vehicle\'s reads,' : '') +
+				' weighed by whether the number fits that country\'s plate formats.'));
 		}
 		if (d.plateHeight) {
 			from.appendChild(node('p', d.small ? 'mj-plates-lowtext' : 'mj-plates-hint',

@@ -52,6 +52,18 @@
 
 	// --- the store: no DOM, so the tests can reach it ---------------------
 
+	// Whether two letters are a country's, as mj-plates.js asks: the browser
+	// names it (XX has no name, ZZ is "Unknown Region"); without the names,
+	// the code stands.
+	function assigned(cc) {
+		try {
+			const n = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }).of(cc);
+			return !!n && cc !== 'ZZ';
+		} catch (e) {
+			return true;
+		}
+	}
+
 	function store() {
 		const latest = Object.create(null);
 
@@ -115,7 +127,8 @@
 							// and its country, where the camera says one: a
 							// code only ("NL"), drawn before the number
 							country: src === 'plate' && held.ev.region && typeof held.ev.region.code === 'string' &&
-								/^[a-z]{2}(-[a-z0-9]{1,3})?$/.test(held.ev.region.code)
+								/^[a-z]{2}(-[a-z0-9]{1,3})?$/.test(held.ev.region.code) &&
+								assigned(held.ev.region.code.slice(0, 2).toUpperCase())
 								? held.ev.region.code.slice(0, 2).toUpperCase() : '',
 						});
 					}
