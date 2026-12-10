@@ -20,6 +20,12 @@
 //   (they cannot be taken afterwards), pushed out by 12 newer reads, removed
 //   when pictures were turned off.
 //
+// A plate model that tells countries apart says each plate's country with it
+// -- "region":{"code":"nl","conf":94}, ISO 3166 "cc" or "cc-sub" (OpenIPC/
+// majestic#408) -- on the socket and in /api/v1/plates alike. A camera whose
+// model does not tell them apart leaves the key out, and the row says
+// nothing of a country rather than guess one.
+//
 // Every string here comes off the camera. It reaches the DOM through
 // textContent and attributes set one by one, never as HTML.
 (function () {
@@ -40,6 +46,43 @@
 	// --- the store: no DOM, so the tests can reach it ---------------------
 
 	function glyphs(text) { return Array.from(text); }
+
+	// A plate's country as the camera says it, and how sure (0..100, null
+	// where it does not say). Null for no country, and for anything that is
+	// not a country's code: it is drawn as is, so only a code passes.
+	const REGION = /^[a-z]{2}(-[a-z0-9]{1,3})?$/;
+	// Whether two letters are a country's: the browser names it (an
+	// unassigned code, XX, has no name, and ZZ is "Unknown Region"). A
+	// browser without the names lets the code stand.
+	function assigned(cc) {
+		try {
+			const n = new Intl.DisplayNames(['en'], { type: 'region', fallback: 'none' }).of(cc);
+			return !!n && cc !== 'ZZ';
+		} catch (e) {
+			return true;
+		}
+	}
+	function region(v) {
+		if (!v || typeof v !== 'object' || typeof v.code !== 'string' || !REGION.test(v.code) ||
+			!assigned(v.code.slice(0, 2).toUpperCase())) return null;
+		return { code: v.code, conf: typeof v.conf === 'number' && v.conf >= 0 && v.conf <= 100 ? v.conf : null };
+	}
+
+	// A code as a person reads it: "NL", and the country's English name where
+	// the browser knows it ("cc-sub" as "Country (SUB)"); null for the name
+	// where it does not, so the code alone stands.
+	function countryOf(code) {
+		const cc = code.slice(0, 2).toUpperCase();
+		const sub = code.length > 2 ? code.slice(3).toUpperCase() : null;
+		let name = null;
+		try {
+			name = new Intl.DisplayNames(['en'], { type: 'region' }).of(cc);
+		} catch (e) {
+			name = null;
+		}
+		if (!name || name === cc) name = null;
+		return { code: cc + (sub ? '-' + sub : ''), name: name && sub ? name + ' (' + sub + ')' : name };
+	}
 
 	function pct(v) { return typeof v === 'number' && v >= 0 && v <= 100 ? Math.round(v) : null; }
 
@@ -115,6 +158,7 @@
 					unconfirmed: ev.unconfirmed === true,
 					why: null,
 					how: null,
+					region: region(ev.region),
 					looks: null,
 					plateHeight: null,
 					told: false, // the camera's own account of it not in yet
@@ -162,6 +206,7 @@
 						// what confirmed it: agreeing reads, the vehicle's
 						// reads combined, or a plate this camera knew
 						how: r.unconfirmed !== true && HOWS.indexOf(r.how) >= 0 ? r.how : null,
+						region: region(r.region),
 						looks: num(r.looks),
 						plateHeight: num(r.plateHeight),
 						told: true,
@@ -250,6 +295,8 @@
 			source: source,
 			fallback: read.vehicle === 0,
 			noPictures: noPictures,
+			// {code, name, conf}, or null where the camera said no country
+			country: read.region ? Object.assign(countryOf(read.region.code), { conf: read.region.conf }) : null,
 		};
 	}
 
@@ -498,6 +545,13 @@
 			src.appendChild(node('span', null, 'This camera does not say.'));
 		}
 		from.appendChild(src);
+		if (d.country) {
+			const c = d.country;
+			from.appendChild(node('p', null, 'Country: ' + (c.name ? c.name + ' (' + c.code + ')' : c.code) +
+				(c.conf !== null ? ', ' + c.conf + '% sure' : '') + '. The plate model\'s guess from how the plate ' +
+				'looks' + (d.source && !d.fallback ? ', over the vehicle\'s reads,' : '') +
+				' weighed by whether the number fits that country\'s plate formats.'));
+		}
 		if (d.plateHeight) {
 			from.appendChild(node('p', d.small ? 'mj-plates-lowtext' : 'mj-plates-hint',
 				'The plate was ' + d.plateHeight + ' px tall in the picture' +
@@ -623,6 +677,13 @@
 			if (d.whole !== null) {
 				l1.appendChild(node('span', 'mj-plates-whole' + (d.doubtful || d.unconfirmed ? ' mj-plates-lowtext' : ''),
 					(d.unconfirmed ? 'Best read ' : 'Whole plate ') + d.whole + '%'));
+			}
+			if (d.country) {
+				const c = d.country;
+				const chip = node('span', 'mj-plates-country', c.code);
+				chip.title = (c.name || c.code) + (c.conf !== null ? ', ' + c.conf + '% sure' : '');
+				l1.appendChild(chip);
+				if (c.name) l1.appendChild(node('span', 'mj-plates-muted', c.name));
 			}
 			if (d.agreed && !d.unconfirmed) l1.appendChild(node('span', 'mj-plates-muted', d.agreed));
 			if (d.looks) l1.appendChild(node('span', 'mj-plates-muted', d.looks));
