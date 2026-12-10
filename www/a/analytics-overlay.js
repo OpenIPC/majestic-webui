@@ -112,6 +112,11 @@
 							// text; empty for every other source.
 							text: src === 'plate' && typeof held.ev.text === 'string'
 								? held.ev.text.slice(0, 24) : '',
+							// and its country, where the camera says one: a
+							// code only ("NL"), drawn before the number
+							country: src === 'plate' && held.ev.region && typeof held.ev.region.code === 'string' &&
+								/^[a-z]{2}(-[a-z0-9]{1,3})?$/.test(held.ev.region.code)
+								? held.ev.region.code.slice(0, 2).toUpperCase() : '',
 						});
 					}
 				}
@@ -203,7 +208,7 @@
 				if (b.text) {
 					const tag = document.createElement('span');
 					tag.className = 'mj-an-text';
-					tag.textContent = b.text;
+					tag.textContent = b.country ? b.country + ' ' + b.text : b.text;
 					el.appendChild(tag);
 				}
 				layer.appendChild(el);

@@ -175,6 +175,25 @@ group('a plate is drawn with its number, and only a plate is');
 	check('text that is not a string is not drawn', n.boxes(1000)[0].text === '');
 }
 
+group('a plate says its country before its number, and only a code passes');
+{
+	const s = A.store();
+	s.offer(ev({ src: 'plate', text: '12ABC3', region: { code: 'nl', conf: 94 }, r: [[100, 100, 400, 300, 2, 90, 5]] }), 1000);
+	check('the country is the code, upper case', s.boxes(1000)[0].country === 'NL');
+	const sub = A.store();
+	sub.offer(ev({ src: 'plate', text: 'A123BC77', region: { code: 'ru-mow', conf: 80 } }), 1000);
+	check('a region of a country draws the country', sub.boxes(1000)[0].country === 'RU');
+	const none = A.store();
+	none.offer(ev({ src: 'plate', text: 'A123BC77' }), 1000);
+	check('a camera that says no country draws none', none.boxes(1000)[0].country === '');
+	const bad = A.store();
+	bad.offer(ev({ src: 'plate', text: 'A123BC77', region: { code: '<b>' } }), 1000);
+	check('what is not a code is not drawn', bad.boxes(1000)[0].country === '');
+	const obj = A.store();
+	obj.offer(ev({ src: 'object', region: { code: 'nl' }, r: [[100, 100, 400, 300, 2, 90, 5]] }), 1000);
+	check('only a plate has a country', obj.boxes(1000)[0].country === '');
+}
+
 group('two plates read a moment apart are both drawn, and taken back together');
 {
 	const s = A.store();

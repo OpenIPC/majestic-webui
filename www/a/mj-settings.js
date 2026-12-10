@@ -10854,7 +10854,8 @@
 		const what = el('p', 'mj-live-hint');
 		what.innerHTML = 'Reads the licence plate of each vehicle <a href="camera.cgi?tab=objectDetect">' +
 			esc(label('objectDetect')) + '</a> finds, once per vehicle, on the camera\'s NPU. ' +
-			'Russian and Soviet-era plates. A plate is reported when its reads agree: in the list ' +
+			'Which countries\' plates it reads is the installed plate model\'s; a model that tells countries ' +
+			'apart also says each plate\'s country. A plate is reported when its reads agree: in the list ' +
 			'below, at <code>/api/v1/analytics</code> and <code>/ws/analytics</code> ' +
 			'(<code>"src":"plate"</code>), in the ONVIF metadata as the vehicle\'s ' +
 			'<code>LicensePlateInfo</code>, in the system log, and in recordings with ' +

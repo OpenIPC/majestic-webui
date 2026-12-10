@@ -286,4 +286,31 @@ group('what plate reading is missing');
 	check('a config with no sections at all does not throw', P.missing({}) === null);
 }
 
+group("a plate's country is the camera's, and only a country's code is one");
+{
+	const s = P.store();
+	s.offer(plate('12ABC3', { region: { code: 'nl', conf: 94 } }), 1000);
+	check("the socket's country is kept", s.reads()[0].region && s.reads()[0].region.code === 'nl' &&
+		s.reads()[0].region.conf === 94);
+	const d = P.describe(s.reads()[0], null);
+	check("described by its code and the country's name", d.country.code === 'NL' &&
+		d.country.name === 'Netherlands' && d.country.conf === 94);
+	s.history({ reads: [{ seq: 3, t: 2000, text: 'A123BC77', conf: 97, region: { code: 'ru', conf: 99 } }] });
+	check("so is the history's", s.reads()[0].region.code === 'ru');
+	const none = P.store();
+	none.offer(plate('A123BC77'), 1000);
+	check('a camera that says no country has none, not a guess', none.reads()[0].region === null &&
+		P.describe(none.reads()[0], null).country === null);
+	const bad = P.store();
+	bad.offer(plate('A123BC77', { region: { code: 'NL<script>', conf: 90 } }), 1000);
+	check('what is not a code is no country', bad.reads()[0].region === null);
+	bad.offer(plate('X001XX799', { region: { code: 'ru', conf: 140 } }), 9000);
+	check('a share that is not one is unknown, not 100%', bad.reads()[0].region.conf === null);
+	const sub = P.store();
+	sub.offer(plate('A123BC77', { region: { code: 'ru-mow', conf: 80 } }), 1000);
+	const ds = P.describe(sub.reads()[0], null);
+	check('a region of a country is the country, and the region', ds.country.code === 'RU-MOW' &&
+		ds.country.name === 'Russia (MOW)');
+}
+
 done();
