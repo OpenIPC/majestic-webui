@@ -198,22 +198,17 @@
 		IO.mount($('#network_nameserver'), { textOk: true });
 	}
 
-	// Access Point card (#wlanap): password generator, security toggles, and
-	// live offline Wi-Fi QR code (www/a/qr.js).
+	// Access Point card (#wlanap): password generator and live offline Wi-Fi QR
+	// code (www/a/qr.js). Managed modes are always WPA2-PSK (CCMP).
 	const apCard = $('#wlanap');
 	if (apCard) {
 		const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
-		const apMode = $('#wlanap_mode'), apSsid = $('#wlanap_ssid'), apSec = $('#wlanap_sec'), apPass = $('#wlanap_pass'), apIp = $('#wlanap_ip');
-		const apCipherWrap = $('#wlanap_cipher_wrap'), apPassWrap = $('#wlanap_pass_wrap');
+		const apMode = $('#wlanap_mode'), apSsid = $('#wlanap_ssid'), apPass = $('#wlanap_pass'), apIp = $('#wlanap_ip');
 		const qrBox = $('#wlanap-qr'), qrCap = $('#wlanap-qr-caption'), qrSsid = $('#wlanap-qr-ssid'), qrUrl = $('#wlanap-qr-url');
 		const defSsid = (qrBox && qrBox.dataset.defaultSsid) || 'OpenIPC';
 
 		const syncAp = () => {
 			const mode = apMode ? apMode.value : 'off';
-			const sec = apSec ? apSec.value : 'wpa2';
-			const isOpen = sec === 'open';
-			if (apCipherWrap) apCipherWrap.hidden = isOpen;
-			if (apPassWrap) apPassWrap.hidden = isOpen;
 			// Preserve spaces verbatim to match what network.cgi saves; only empty uses the default.
 			const ssid = (apSsid && apSsid.value !== '') ? apSsid.value : defSsid;
 			const pass = apPass ? apPass.value : '';
@@ -224,11 +219,11 @@
 				if (mode === 'off') {
 					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Access point is off. Choose Automatic fallback or Always on to generate a connect QR code.</p>';
 					if (qrCap) qrCap.hidden = true;
-				} else if (!isOpen && pass.length < 8) {
+				} else if (pass.length < 8) {
 					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Enter or generate a password (8&ndash;63 chars) to render the connect QR code.</p>';
 					if (qrCap) qrCap.hidden = true;
 				} else {
-					const markup = window.MajesticQr.svg(window.MajesticQr.wifiPayload(ssid, pass, sec), { size: 168 });
+					const markup = window.MajesticQr.svg(window.MajesticQr.wifiPayload(ssid, pass, 'wpa2'), { size: 168 });
 					if (markup) {
 						qrBox.innerHTML = markup;
 						if (qrCap) qrCap.hidden = false;
@@ -273,7 +268,7 @@
 			});
 		}
 
-		[apMode, apSsid, apSec, apPass, apIp].forEach((el) => {
+		[apMode, apSsid, apPass, apIp].forEach((el) => {
 			if (!el) return;
 			el.addEventListener('input', syncAp);
 			el.addEventListener('change', syncAp);

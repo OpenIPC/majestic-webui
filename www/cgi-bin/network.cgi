@@ -26,8 +26,6 @@ wlanap_mode=""
 wlanap_ssid=""
 wlanap_pass=""
 wlanap_ip=""
-wlanap_sec=""
-wlanap_cipher=""
 while IFS="=" read -r _k _v; do
 	case "$_k" in
 		wlanssid) network_wlan_ssid=$_v ;;
@@ -40,8 +38,6 @@ while IFS="=" read -r _k _v; do
 		wlanapssid) wlanap_ssid=$_v ;;
 		wlanappass) wlanap_pass=$_v ;;
 		wlanapip) wlanap_ip=$_v ;;
-		wlanapsec) wlanap_sec=$_v ;;
-		wlanapcipher) wlanap_cipher=$_v ;;
 	esac
 done <<EOF
 $(fw_printenv 2>/dev/null)
@@ -605,14 +601,6 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 				off|auto|always) ;;
 				*) set_error_flag "Choose Off, Automatic fallback, or Always on." ;;
 			esac
-			case "$POST_wlanap_sec" in
-				wpa2|wpa|wpa-wpa2|open) ;;
-				*) set_error_flag "Unsupported access point security mode." ;;
-			esac
-			case "$POST_wlanap_cipher" in
-				ccmp|tkip|ccmp-tkip) ;;
-				*) set_error_flag "Unsupported access point cipher." ;;
-			esac
 			if [ "${#POST_wlanap_ssid}" -gt 32 ]; then
 				set_error_flag "Access point name must be 32 characters or fewer."
 			fi
@@ -633,7 +621,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 						set_error_flag "Access point IP must be a valid unicast host IPv4 address (not loopback or multicast)."
 				fi
 			fi
-			if [ "$POST_wlanap_sec" != "open" ] && [ -n "$POST_wlanap_pass" ]; then
+			if [ -n "$POST_wlanap_pass" ]; then
 				if [ "${#POST_wlanap_pass}" -lt 8 ] || [ "${#POST_wlanap_pass}" -gt 63 ]; then
 					set_error_flag "Access point password must be 8 to 63 characters."
 				elif [ "$(printf '%s' "$POST_wlanap_pass" | tr -cd '\040-\176')" != "$POST_wlanap_pass" ]; then
@@ -642,16 +630,13 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			fi
 			if [ -z "$error" ]; then
 				ap_save_pass=$POST_wlanap_pass
-				if [ "$POST_wlanap_sec" != "open" ] && [ "$POST_wlanap_mode" != "off" ] && [ -z "$ap_save_pass" ]; then
+				if [ "$POST_wlanap_mode" != "off" ] && [ -z "$ap_save_pass" ]; then
 					if ! ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>&1) || [ "${#ap_save_pass}" -lt 8 ] || [ "${#ap_save_pass}" -gt 63 ]; then
 						redirect_back "danger" "Could not generate an access point password: $(esc "$ap_save_pass")"
 					fi
 				fi
 				ap_save_err=""
-				for _kv in "wlanap:$POST_wlanap_mode" "wlanapsec:$POST_wlanap_sec" "wlanapcipher:$POST_wlanap_cipher"; do
-					_k=${_kv%%:*}; _v=${_kv#*:}
-					if ! out=$(fw_setenv "$_k" "$_v" 2>&1); then ap_save_err="$_k: $out"; break; fi
-				done
+				out=$(fw_setenv wlanap "$POST_wlanap_mode" 2>&1) || ap_save_err="wlanap: $out"
 				if [ -z "$ap_save_err" ]; then
 					if [ -n "$POST_wlanap_ssid" ]; then
 						out=$(fw_setenv wlanapssid "$POST_wlanap_ssid" 2>&1) || ap_save_err="wlanapssid: $out"
@@ -706,7 +691,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			mv /etc/network/interfaces.d.new/* /etc/network/interfaces.d/ &&
 				rmdir /etc/network/interfaces.d.new
 			if [ -x /etc/init.d/S41wlanap ]; then
-				for _k in wlanap wlanapssid wlanappass wlanapip wlanapsec wlanapcipher; do
+				for _k in wlanap wlanapssid wlanappass wlanapip; do
 					fw_setenv "$_k" 2>/dev/null || true
 				done
 				rm -f /etc/wlanap.pass
@@ -1215,19 +1200,6 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 		always|on|1|true|yes|ALWAYS|ON|TRUE|YES) ap_cur_mode=always ;;
 		*) ap_cur_mode=off ;;
 	esac
-	ap_cur_sec=$wlanap_sec
-	case "$ap_cur_sec" in
-		wpa|WPA) ap_cur_sec=wpa ;;
-		wpa-wpa2|combo|WPA-WPA2|COMBO) ap_cur_sec=wpa-wpa2 ;;
-		open|OPEN) ap_cur_sec=open ;;
-		*) ap_cur_sec=wpa2 ;;
-	esac
-	ap_cur_cipher=$wlanap_cipher
-	case "$ap_cur_cipher" in
-		tkip|TKIP) ap_cur_cipher=tkip ;;
-		ccmp-tkip|combo|CCMP-TKIP|COMBO) ap_cur_cipher=ccmp-tkip ;;
-		*) ap_cur_cipher=ccmp ;;
-	esac
 	ap_cur_pass=$wlanap_pass
 	if [ -z "$ap_cur_pass" ] && [ -r /etc/wlanap.pass ]; then
 		read -r ap_cur_pass 2>/dev/null < /etc/wlanap.pass
@@ -1264,28 +1236,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 					<input type="text" id="wlanap_ssid" name="wlanap_ssid" class="form-control" maxlength="32" placeholder="<% attr_escape "$ap_default_ssid" %>" value="<% attr_escape "$wlanap_ssid" %>">
 					</span></span>
 				</p>
-				<p class="select mj-row" id="wlanap_sec_wrap">
-					<label for="wlanap_sec" class="form-label">Security</label>
-					<span class="mj-ctl"><span class="mj-ctl-in">
-					<select class="form-select" id="wlanap_sec" name="wlanap_sec">
-						<option value="wpa2"<% [ "$ap_cur_sec" = "wpa2" ] && printf ' selected' %>>WPA2-PSK (recommended)</option>
-						<option value="wpa-wpa2"<% [ "$ap_cur_sec" = "wpa-wpa2" ] && printf ' selected' %>>WPA / WPA2-PSK (mixed)</option>
-						<option value="wpa"<% [ "$ap_cur_sec" = "wpa" ] && printf ' selected' %>>WPA-PSK (legacy)</option>
-						<option value="open"<% [ "$ap_cur_sec" = "open" ] && printf ' selected' %>>Open (no password)</option>
-					</select>
-					</span></span>
-				</p>
-				<p class="select mj-row" id="wlanap_cipher_wrap"<% [ "$ap_cur_sec" = "open" ] && printf ' hidden' %>>
-					<label for="wlanap_cipher" class="form-label">Cipher</label>
-					<span class="mj-ctl"><span class="mj-ctl-in">
-					<select class="form-select" id="wlanap_cipher" name="wlanap_cipher">
-						<option value="ccmp"<% [ "$ap_cur_cipher" = "ccmp" ] && printf ' selected' %>>AES / CCMP (recommended)</option>
-						<option value="ccmp-tkip"<% [ "$ap_cur_cipher" = "ccmp-tkip" ] && printf ' selected' %>>AES + TKIP (mixed)</option>
-						<option value="tkip"<% [ "$ap_cur_cipher" = "tkip" ] && printf ' selected' %>>TKIP (legacy)</option>
-					</select>
-					</span></span>
-				</p>
-				<p class="string mj-row" id="wlanap_pass_wrap"<% [ "$ap_cur_sec" = "open" ] && printf ' hidden' %>>
+				<p class="string mj-row" id="wlanap_pass_wrap">
 					<label for="wlanap_pass" class="form-label">Password</label>
 					<span class="mj-ctl"><span class="mj-ctl-in">
 					<input type="password" id="wlanap_pass" name="wlanap_pass" class="form-control" minlength="8" maxlength="63" placeholder="Auto-generated 12-char password" value="<% attr_escape "$ap_cur_pass" %>">
@@ -1294,7 +1245,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-toggle-pass">Show</button>
 						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-gen-pass">Generate 12-char</button>
 					</span>
-					<span class="hint text-secondary">8&ndash;63 characters. Leaving it blank generates a random 12-character password on save.</span>
+					<span class="hint text-secondary">WPA2-PSK (AES/CCMP), 8&ndash;63 characters. Leaving it blank generates a random 12-character password on save.</span>
 				</p>
 				<p class="string mj-row" id="wlanap_ip_wrap">
 					<label for="wlanap_ip" class="form-label">Access point IP</label>
