@@ -621,7 +621,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 						set_error_flag "Access point IP must be a valid unicast host IPv4 address (not loopback or multicast)."
 				fi
 			fi
-			if [ -n "$POST_wlanap_pass" ]; then
+			if [ "$POST_wlanap_mode" = "auto" ] || [ "$POST_wlanap_mode" = "always" ] || [ -n "$POST_wlanap_pass" ]; then
 				if [ "${#POST_wlanap_pass}" -lt 8 ] || [ "${#POST_wlanap_pass}" -gt 63 ]; then
 					set_error_flag "Access point password must be 8 to 63 characters."
 				elif [ "$(printf '%s' "$POST_wlanap_pass" | tr -cd '\040-\176')" != "$POST_wlanap_pass" ]; then
@@ -629,14 +629,6 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 				fi
 			fi
 			if [ -z "$error" ]; then
-				ap_save_pass=$POST_wlanap_pass
-				if [ "$POST_wlanap_mode" = "auto" ] || [ "$POST_wlanap_mode" = "always" ]; then
-					if [ -z "$ap_save_pass" ]; then
-						if ! ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>&1) || [ "${#ap_save_pass}" -lt 8 ] || [ "${#ap_save_pass}" -gt 63 ]; then
-							redirect_back "danger" "Could not generate an access point password: $(esc "$ap_save_pass")"
-						fi
-					fi
-				fi
 				ap_save_err=""
 				if [ -n "$POST_wlanap_mode" ]; then
 					out=$(fw_setenv wlanap "$POST_wlanap_mode" 2>&1) || ap_save_err="wlanap: $out"
@@ -650,8 +642,8 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 						out=$(fw_setenv wlanapssid 2>&1) || ap_save_err="wlanapssid: $out"
 					fi
 				fi
-				if [ -z "$ap_save_err" ] && [ -n "$ap_save_pass" ]; then
-					out=$(fw_setenv wlanappass "$ap_save_pass" 2>&1) || ap_save_err="wlanappass: $out"
+				if [ -z "$ap_save_err" ] && [ -n "$POST_wlanap_pass" ]; then
+					out=$(fw_setenv wlanappass "$POST_wlanap_pass" 2>&1) || ap_save_err="wlanappass: $out"
 				fi
 				if [ -z "$ap_save_err" ]; then
 					if [ -n "$POST_wlanap_ip" ]; then
@@ -1247,13 +1239,13 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 				<p class="string mj-row" id="wlanap_pass_wrap">
 					<label for="wlanap_pass" class="form-label">Password</label>
 					<span class="mj-ctl"><span class="mj-ctl-in">
-					<input type="password" id="wlanap_pass" name="wlanap_pass" class="form-control" minlength="8" maxlength="63" placeholder="Auto-generated 12-char password" value="<% attr_escape "$ap_cur_pass" %>">
+					<input type="password" id="wlanap_pass" name="wlanap_pass" class="form-control" minlength="8" maxlength="63" placeholder="8&ndash;63 characters" value="<% attr_escape "$ap_cur_pass" %>">
 					</span></span>
 					<span class="d-flex gap-2 mt-2">
 						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-toggle-pass">Show</button>
 						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-gen-pass">Generate 12-char</button>
 					</span>
-					<span class="hint text-secondary">WPA2-PSK (AES/CCMP), 8&ndash;63 characters. Leaving it blank generates a random 12-character password on save.</span>
+					<span class="hint text-secondary">WPA2-PSK (AES/CCMP), 8&ndash;63 characters.</span>
 				</p>
 				<p class="string mj-row" id="wlanap_ip_wrap">
 					<label for="wlanap_ip" class="form-label">Access point IP</label>

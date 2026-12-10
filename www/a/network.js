@@ -209,6 +209,7 @@
 
 		const syncAp = () => {
 			const mode = apMode ? apMode.value : '';
+			if (apPass) apPass.required = (mode === 'auto' || mode === 'always');
 			// Preserve spaces verbatim to match what network.cgi saves; only empty uses the default.
 			const ssid = (apSsid && apSsid.value !== '') ? apSsid.value : defSsid;
 			const pass = apPass ? apPass.value : '';
