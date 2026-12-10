@@ -279,5 +279,177 @@ const ANSWER_DECLINED = 'v=0\r\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel
 		check('the consumer\'s close tears everything down', f.readyState === 3 && env.pc().closed);
 	}
 
+	group('the loss judge');
+	{
+		const env = load();
+		// 15 fps, judged over 10 s, more than half lost, at least 10 frames.
+		let j = env.DC.lossJudge(10000, 0.5, 10);
+		let t = 0, out = false;
+		check('an unobserved window has no share, not a clean one', j.share() === null);
+		// Twenty seconds: two whole windows, well past the first judgement.
+		for (let i = 0; i < 300; i++) { out = j.frame(t, 0, true) || out; t += 66; }
+		check('a clean stream is never judged lost', out === false && j.share() === 0 && t > 19000);
+		j = env.DC.lossJudge(10000, 0.5, 10);
+		t = 0; out = false;
+		// Every frame after a hole of four, never a keyframe: 80% lost.
+		for (let i = 0; i < 20 && !out; i++) { out = j.frame(t, 4, false); t += 330; }
+		check('a window that lost most of its frames is not judged before it is whole', out === false || t >= 10000);
+		let at = 0;
+		for (let i = 0; i < 20 && !out; i++) { at = t; out = j.frame(t, 4, false); t += 330; }
+		check('and is judged lost once it is', out === true && at >= 10000 && at < 10400, String(at));
+		j = env.DC.lossJudge(10000, 0.5, 10);
+		t = 0; out = false;
+		// A third lost: a congested path the camera is coping with.
+		for (let i = 0; i < 200; i++) { out = j.frame(t, i % 3 === 0 ? 1 : 0, true) || out; t += 66; }
+		check('a third lost is coped with, not judged', out === false && j.share() > 0.2 && j.share() < 0.4, String(j.share()));
+		j = env.DC.lossJudge(10000, 0.5, 10);
+		// A hole counts its frames: four lost here, against the ten needed.
+		out = j.frame(0, 0, true); out = j.frame(10000, 3, false) || out;
+		check('a window with too few frames is not judged', out === false);
+	}
+
+	// Opens a working feed and returns it with its channel.
+	async function working(env) {
+		const f = env.DC.open({ stream: 0 });
+		const closes = [], got = [];
+		f.onclose = (e) => closes.push(e.reason);
+		f.onmessage = (e) => got.push(e.data);
+		await sleep(5);
+		env.reply({ reply: 'answer', data: ANSWER_OK });
+		env.pc().dc.readyState = 'open';
+		env.pc().dc.onopen();
+		const dc = env.pc().dc;
+		dc.onmessage({ data: header(1, 0, 0, 1, 1, 0, bytes('{"type":"init","codec":"h264"}')) });
+		dc.onmessage({ data: header(2, 0, 0, 1, 1, 0, bytes('ftypmoov')) });
+		return { f, dc, closes, got };
+	}
+
+	group('a feed that stays open and loses most frames');
+	{
+		const env = load();
+		const { f, dc, closes } = await working(env);
+		// #790: 15 fps offered, the channel delivering one frame in five and
+		// the camera flagging none of it, so nothing after a hole decodes
+		// until a keyframe that comes once a second.
+		let seq = 1;
+		for (let i = 0; i < 80 && !closes.length; i++) {
+			const key = i % 3 === 0;
+			dc.onmessage({ data: header(3, key ? 0x01 : 0x00, 0, 1, seq, 0, bytes('m')) });
+			seq += 5;
+			env.now += 330;
+		}
+		check('it ends as loss', closes[0] === 'loss', JSON.stringify(closes));
+		check('within a second of the window filling', env.now - 1000000 <= 11000, String(env.now - 1000000));
+		check('and only this page stops trying the channel', env.store['mj-feed-auto'] === undefined && env.DC.eligible() === false);
+		check('the channel is torn down', env.pc().closed && f.readyState === 3);
+	}
+
+	group('a feed that copes with ordinary loss');
+	{
+		const env = load();
+		const { dc, closes } = await working(env);
+		// A thin path under the camera's own frame dropping: every tenth
+		// frame lost, each loss flagged on the keyframe the camera sends next.
+		let seq = 1;
+		for (let i = 0; i < 300; i++) {
+			const drop = i % 10 === 9;
+			if (drop) { seq++; dc.onmessage({ data: header(3, 0x03, 0, 1, seq, 0, bytes('k')) }); }
+			else dc.onmessage({ data: header(3, i % 15 === 0 ? 0x01 : 0, 0, 1, seq, 0, bytes('m')) });
+			seq++;
+			env.now += 66;
+		}
+		check('twenty seconds of it do not end the feed', closes.length === 0, JSON.stringify(closes));
+	}
+
+	group('a feed that goes silent');
+	{
+		const env = load();
+		const { closes, dc } = await working(env);
+		dc.onmessage({ data: header(3, 0x01, 0, 1, 1, 0, bytes('k')) });
+		await env.tick(9000);
+		check('nine seconds of nothing is waited out', closes.length === 0);
+		dc.onmessage({ data: header(3, 0x00, 0, 1, 2, 0, bytes('m')) });
+		await env.tick(9000);
+		check('a frame restarts the wait', closes.length === 0);
+		await env.tick(1001);
+		check('ten seconds of nothing ends it as silent', closes[0] === 'silent', JSON.stringify(closes));
+		check('which is not remembered past the page', env.store['mj-feed-auto'] === undefined && !env.DC.durable('silent'));
+	}
+
+	group('a feed that sends an init and no frame');
+	{
+		const env = load();
+		const { closes } = await working(env);
+		await env.tick(9000);
+		check('is waited for', closes.length === 0);
+		await env.tick(1001);
+		check('and ends as silent ten seconds after the init', closes[0] === 'silent', JSON.stringify(closes));
+	}
+
+	group('a feed whose first message is part of a frame');
+	{
+		const env = load();
+		const f = env.DC.open({ stream: 0 });
+		const closes = [];
+		f.onclose = (e) => closes.push(e.reason);
+		await sleep(5);
+		env.reply({ reply: 'answer', data: ANSWER_OK });
+		env.pc().dc.readyState = 'open';
+		env.pc().dc.onopen();
+		env.pc().dc.onmessage({ data: header(3, 0x01, 0, 2, 1, 0, bytes('A')) });
+		await env.tick(10001);
+		check('ends as silent when nothing follows', closes[0] === 'silent', JSON.stringify(closes));
+	}
+
+	group('frames with no init segment');
+	{
+		const env = load();
+		const f = env.DC.open({ stream: 0 });
+		const closes = [];
+		f.onclose = (e) => closes.push(e.reason);
+		await sleep(5);
+		env.reply({ reply: 'answer', data: ANSWER_OK });
+		env.pc().dc.readyState = 'open';
+		env.pc().dc.onopen();
+		const dc = env.pc().dc;
+		// The init segment was lost: nothing after it can be decoded.
+		for (let seq = 1; seq < 300 && !closes.length; seq++) {
+			dc.onmessage({ data: header(3, seq % 15 === 1 ? 0x01 : 0, 0, 1, seq, 0, bytes('m')) });
+			env.now += 66;
+		}
+		check('end as loss once the window is whole', closes[0] === 'loss' && env.now - 1000000 <= 10200, JSON.stringify([closes, env.now - 1000000]));
+	}
+
+	group('a camera that flags its gaps on deltas');
+	{
+		const env = load();
+		const { closes, dc } = await working(env);
+		// Contiguous seqs, but four frames in five follow a flagged delta
+		// and wait for a keyframe: undecodable, whatever the seq says.
+		let seq = 1;
+		for (let i = 0; i < 300 && !closes.length; i++) {
+			const key = i % 5 === 0;
+			const flags = key ? 0x01 : (i % 5 === 1 ? 0x02 : 0);
+			dc.onmessage({ data: header(3, flags, 0, 1, seq++, 0, bytes('m')) });
+			env.now += 66;
+		}
+		check('loses the frames the player discards, and ends as loss', closes[0] === 'loss', JSON.stringify(closes));
+	}
+
+	group('a camera that skips most frames itself');
+	{
+		const env = load();
+		const { closes, dc } = await working(env);
+		// Every frame it sends is a keyframe after four it dropped and
+		// flagged: thin, but every frame sent arrives and decodes.
+		let seq = 1;
+		for (let i = 0; i < 100; i++) {
+			dc.onmessage({ data: header(3, 0x03, 0, 1, seq, 0, bytes('k')) });
+			seq += 5;
+			env.now += 330;
+		}
+		check('is not judged on frames it never sent', closes.length === 0, JSON.stringify(closes));
+	}
+
 	done();
 })();
