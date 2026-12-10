@@ -39,12 +39,15 @@
 // too busy to keep up with the crypto — leaves the picture frozen between
 // keyframes indefinitely, with nothing ever ending. So the feed judges what
 // it delivered: over the last ten seconds, a frame that arrived and could be
-// decoded is usable, and one lost in a hole, or arriving after a hole before
-// the keyframe that mends it, is not. When more than half were not, for a
-// whole window, the feed ends as `loss` and the consumer takes the socket.
-// Ten seconds of nothing arriving at all ends it the same way. Neither is
-// remembered past this page: the next load tries the channel again, since a
-// congested minute says nothing about the camera.
+// decoded is usable, and one the link lost, or one arriving before the init
+// segment or after a gap before the keyframe that mends it, is not. Frames
+// the camera dropped itself, and flagged, were never sent and are not
+// counted. When more than half were not usable, for a whole window, the feed
+// ends as `loss` and the consumer takes the socket. Ten seconds with no
+// frame at all, once anything has arrived, ends it as `silent` — except
+// while an ICE restart is recovering the path, which has its own limit.
+// Neither is remembered past this page: the next load tries the channel
+// again, since a congested minute says nothing about the camera.
 //
 // WHAT IS REMEMBERED. A camera without the support answers the data
 // section with port 0, and that is read off the answer text before it is
@@ -203,9 +206,11 @@ window.MajesticDataChannel = (function () {
 				const total = usable + lost;
 				return total >= minFrames && lost > total * share;
 			},
+			// The lost share of the window, or null before anything was
+			// judged: an unobserved window is not a clean one.
 			share() {
 				const total = usable + lost;
-				return total ? lost / total : 0;
+				return total ? lost / total : null;
 			},
 		};
 	}
@@ -272,8 +277,25 @@ window.MajesticDataChannel = (function () {
 		// Sustained loss: what was delivered, and whether the picture is
 		// waiting for a keyframe since the last hole. `silenceTimer` ends a
 		// feed that stopped carrying anything at all.
-		const loss = lossJudge(LOSS_WINDOW_MS, LOSS_SHARE, LOSS_MIN_FRAMES);
-		let broken = false, silenceTimer = null;
+		// The judge starts afresh when an ICE restart brings the path back,
+		// so the outage it already rode out is not held against the channel.
+		let loss = lossJudge(LOSS_WINDOW_MS, LOSS_SHARE, LOSS_MIN_FRAMES);
+		let broken = false, silenceTimer = null, initSeen = false, pathDown = false;
+		// Elapsed time for the judge: a wall clock that is corrected moves
+		// the window without the frames having moved.
+		const mono = function () {
+			return typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+		};
+		// Re-armed by every frame. While a restart owns the recovery the
+		// watchdog stands down and looks again later; the restarter gives
+		// up on its own terms.
+		function armSilence() {
+			clearTimeout(silenceTimer);
+			silenceTimer = setTimeout(function () {
+				if (restart && restart.recovering()) { armSilence(); return; }
+				finish('silent');
+			}, LOSS_WINDOW_MS);
+		}
 
 		function stats() {
 			const ps = parts.stats();
@@ -328,7 +350,10 @@ window.MajesticDataChannel = (function () {
 			const m = unwrap(ev.data);
 			if (!m) return;
 			rxBytes += ev.data.byteLength;
-			if (!gotMessage) { gotMessage = true; clearTimeout(firstTimer); }
+			// The first message ends the wait for anything at all and
+			// starts the wait for frames: an init, a control or the first
+			// part of a frame followed by nothing is still nothing.
+			if (!gotMessage) { gotMessage = true; clearTimeout(firstTimer); armSilence(); }
 			const payload = parts.push(m);
 			if (payload === null) return;
 			msgs++;
@@ -340,6 +365,7 @@ window.MajesticDataChannel = (function () {
 				prft: !!(m.flags & FLAG_PRFT),
 				parts: m.parts, queueMs: m.queueMs,
 			};
+			if (m.kind === KIND_INIT_SEG) initSeen = true;
 			if (m.kind === KIND_FRAME) {
 				if (meta.key) keyframes++;
 				if (meta.gap) camGaps++;
@@ -369,15 +395,18 @@ window.MajesticDataChannel = (function () {
 					return;
 				}
 				// Judged before the frame is passed on, so the frame that
-				// tips the window is the last this feed delivers.
-				const missed = lastSeq ? m.seq - lastSeq - 1 : 0;
-				if (missed > 0) broken = true;
+				// tips the window is the last this feed delivers. The
+				// consumer discards from a gap — the link's or the camera's
+				// — to the keyframe that mends it, and everything before an
+				// init segment; so does the judge. Only the link's holes are
+				// frames that were sent and lost.
+				const missed = lastSeq && !(m.flags & FLAG_GAP) ? Math.max(0, m.seq - lastSeq - 1) : 0;
+				if (meta.gap) broken = true;
 				if (meta.key) broken = false;
 				frames++;
 				lastSeq = m.seq;
-				clearTimeout(silenceTimer);
-				silenceTimer = setTimeout(function () { finish('loss'); }, LOSS_WINDOW_MS);
-				if (loss.frame(Date.now(), missed, !broken)) {
+				armSilence();
+				if (loss.frame(mono(), missed, initSeen && !broken)) {
 					trace('data-channel feed losing', Math.round(loss.share() * 100) + '%');
 					finish('loss');
 					return;
@@ -439,6 +468,15 @@ window.MajesticDataChannel = (function () {
 				return;
 			}
 			if (restart) restart.state(s);
+			// Back up after the path went down: a fresh wait for frames, and
+			// a fresh window for the judge.
+			const isUp = s === 'connected' || s === 'completed';
+			if (s === 'disconnected' || s === 'failed') pathDown = true;
+			else if (isUp && pathDown && gotMessage) {
+				pathDown = false;
+				armSilence();
+				loss = lossJudge(LOSS_WINDOW_MS, LOSS_SHARE, LOSS_MIN_FRAMES);
+			}
 		};
 		openTimer = setTimeout(function () { finish('timeout'); }, OPEN_TIMEOUT_MS);
 

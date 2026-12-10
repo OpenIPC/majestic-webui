@@ -1644,7 +1644,9 @@
 						? 'Carried over a WebRTC data channel: a lost packet costs one frame instead of a stall, and the path is found by ICE.\n\n' + base
 						: s.dcEnded === 'loss'
 							? 'Carried over the WebSocket: the WebRTC data channel was losing most frames, so this page switched. The next page load tries the channel again.\n\n' + base
-							: base;
+							: s.dcEnded === 'silent'
+								? 'Carried over the WebSocket: the WebRTC data channel stopped delivering video, so this page switched. The next page load tries the channel again.\n\n' + base
+								: base;
 				}
 				if (!isLive()) return;
 				// Only the player on screen: one staged behind it is not the

@@ -285,8 +285,10 @@ const ANSWER_DECLINED = 'v=0\r\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel
 		// 15 fps, judged over 10 s, more than half lost, at least 10 frames.
 		let j = env.DC.lossJudge(10000, 0.5, 10);
 		let t = 0, out = false;
-		for (let i = 0; i < 150; i++) { out = j.frame(t, 0, true) || out; t += 66; }
-		check('a clean stream is never judged lost', out === false && j.share() === 0);
+		check('an unobserved window has no share, not a clean one', j.share() === null);
+		// Twenty seconds: two whole windows, well past the first judgement.
+		for (let i = 0; i < 300; i++) { out = j.frame(t, 0, true) || out; t += 66; }
+		check('a clean stream is never judged lost', out === false && j.share() === 0 && t > 19000);
 		j = env.DC.lossJudge(10000, 0.5, 10);
 		t = 0; out = false;
 		// Every frame after a hole of four, never a keyframe: 80% lost.
@@ -370,7 +372,83 @@ const ANSWER_DECLINED = 'v=0\r\nm=application 0 UDP/DTLS/SCTP webrtc-datachannel
 		await env.tick(9000);
 		check('a frame restarts the wait', closes.length === 0);
 		await env.tick(1001);
-		check('ten seconds of nothing ends it as loss', closes[0] === 'loss', JSON.stringify(closes));
+		check('ten seconds of nothing ends it as silent', closes[0] === 'silent', JSON.stringify(closes));
+		check('which is not remembered past the page', env.store['mj-feed-auto'] === undefined && !env.DC.durable('silent'));
+	}
+
+	group('a feed that sends an init and no frame');
+	{
+		const env = load();
+		const { closes } = await working(env);
+		await env.tick(9000);
+		check('is waited for', closes.length === 0);
+		await env.tick(1001);
+		check('and ends as silent ten seconds after the init', closes[0] === 'silent', JSON.stringify(closes));
+	}
+
+	group('a feed whose first message is part of a frame');
+	{
+		const env = load();
+		const f = env.DC.open({ stream: 0 });
+		const closes = [];
+		f.onclose = (e) => closes.push(e.reason);
+		await sleep(5);
+		env.reply({ reply: 'answer', data: ANSWER_OK });
+		env.pc().dc.readyState = 'open';
+		env.pc().dc.onopen();
+		env.pc().dc.onmessage({ data: header(3, 0x01, 0, 2, 1, 0, bytes('A')) });
+		await env.tick(10001);
+		check('ends as silent when nothing follows', closes[0] === 'silent', JSON.stringify(closes));
+	}
+
+	group('frames with no init segment');
+	{
+		const env = load();
+		const f = env.DC.open({ stream: 0 });
+		const closes = [];
+		f.onclose = (e) => closes.push(e.reason);
+		await sleep(5);
+		env.reply({ reply: 'answer', data: ANSWER_OK });
+		env.pc().dc.readyState = 'open';
+		env.pc().dc.onopen();
+		const dc = env.pc().dc;
+		// The init segment was lost: nothing after it can be decoded.
+		for (let seq = 1; seq < 300 && !closes.length; seq++) {
+			dc.onmessage({ data: header(3, seq % 15 === 1 ? 0x01 : 0, 0, 1, seq, 0, bytes('m')) });
+			env.now += 66;
+		}
+		check('end as loss once the window is whole', closes[0] === 'loss' && env.now - 1000000 <= 10200, JSON.stringify([closes, env.now - 1000000]));
+	}
+
+	group('a camera that flags its gaps on deltas');
+	{
+		const env = load();
+		const { closes, dc } = await working(env);
+		// Contiguous seqs, but four frames in five follow a flagged delta
+		// and wait for a keyframe: undecodable, whatever the seq says.
+		let seq = 1;
+		for (let i = 0; i < 300 && !closes.length; i++) {
+			const key = i % 5 === 0;
+			const flags = key ? 0x01 : (i % 5 === 1 ? 0x02 : 0);
+			dc.onmessage({ data: header(3, flags, 0, 1, seq++, 0, bytes('m')) });
+			env.now += 66;
+		}
+		check('loses the frames the player discards, and ends as loss', closes[0] === 'loss', JSON.stringify(closes));
+	}
+
+	group('a camera that skips most frames itself');
+	{
+		const env = load();
+		const { closes, dc } = await working(env);
+		// Every frame it sends is a keyframe after four it dropped and
+		// flagged: thin, but every frame sent arrives and decodes.
+		let seq = 1;
+		for (let i = 0; i < 100; i++) {
+			dc.onmessage({ data: header(3, 0x03, 0, 1, seq, 0, bytes('k')) });
+			seq += 5;
+			env.now += 330;
+		}
+		check('is not judged on frames it never sent', closes.length === 0, JSON.stringify(closes));
 	}
 
 	done();

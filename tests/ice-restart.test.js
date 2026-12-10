@@ -394,6 +394,9 @@ async function flow(env, ms) {
 		pc.ice('connected');
 		pc.dc.readyState = 'open';
 		pc.dc.onopen();
+		// The init segment, then a frame: what a camera opens with.
+		const init = new Uint8Array(20); init[0] = 0xA5; init[1] = 1; init[2] = 2; init[7] = 1; init[11] = 1;
+		pc.dc.onmessage({ data: init.buffer });
 		const msg = new Uint8Array(20); msg[0] = 0xA5; msg[1] = 1; msg[2] = 3; msg[7] = 1; msg[11] = 1;
 		pc.dc.onmessage({ data: msg.buffer });
 		pc.ice('disconnected');
@@ -403,12 +406,47 @@ async function flow(env, ms) {
 		await sleep(2);
 		check('its answer is applied, not read as a declined section', pc.remotes[pc.remotes.length - 1] === 'restart-answer' && closes.length === 0);
 		pc.ice('connected');
-		await env.tick(20000);
-		check('connected: the feed is still open', f.readyState === 1 && closes.length === 0);
+		// Back up, the camera sends again: a keyframe, then a frame a second.
+		for (let i = 0; i < 20; i++) {
+			const fr = new Uint8Array(20); fr[0] = 0xA5; fr[1] = 1; fr[2] = 3; fr[3] = i === 0 ? 1 : 0; fr[7] = 1; fr[11] = 2 + i;
+			pc.dc.onmessage({ data: fr.buffer });
+			await env.tick(1000);
+		}
+		check('connected: the feed is still open', f.readyState === 1 && closes.length === 0, JSON.stringify(closes));
 		pc.ice('failed');
 		await env.tick(30001);
 		check('two attempts that fail end it as a working feed ends', closes.length === 1 && closes[0] === 'closed' && pc.closed);
 		check('and nothing durable is remembered', env.win.MajesticTransport && !env.win.MajesticDataChannel.durable('closed'));
+	}
+
+	group('feed: a restart that outlasts the silence limit is let finish');
+	{
+		const env = load(FEED);
+		const f = env.win.MajesticDataChannel.open({ stream: 0 });
+		const closes = [];
+		f.onclose = (e) => closes.push(e.reason);
+		await sleep(5);
+		env.reply({ reply: 'answer', data: 'v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n' });
+		await sleep(1);
+		const pc = env.pc();
+		pc.ice('connected');
+		pc.dc.readyState = 'open';
+		pc.dc.onopen();
+		const frame = (seq, key) => { const fr = new Uint8Array(20); fr[0] = 0xA5; fr[1] = 1; fr[2] = 3; fr[3] = key ? 1 : 0; fr[7] = 1; fr[11] = seq; return fr.buffer; };
+		const init = new Uint8Array(20); init[0] = 0xA5; init[1] = 1; init[2] = 2; init[7] = 1; init[11] = 1;
+		pc.dc.onmessage({ data: init.buffer });
+		pc.dc.onmessage({ data: frame(1, true) });
+		pc.ice('disconnected');
+		// Twelve seconds without a frame, every one of them the restart's.
+		for (let i = 0; i < 12; i++) await env.tick(1000);
+		check('the silence watchdog stands down while ICE recovers', closes.length === 0 && f.readyState === 1, JSON.stringify(closes));
+		env.reply({ reply: 'answer', data: 'restart-answer' });
+		await sleep(2);
+		pc.ice('connected');
+		await env.tick(9000);
+		check('and the wait starts afresh once it is back', closes.length === 0);
+		await env.tick(1001);
+		check('ten seconds of nothing after that ends it as silent', closes[0] === 'silent', JSON.stringify(closes));
 	}
 
 	group('feed: a refused restart is not remembered');
