@@ -1249,7 +1249,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 					<span class="mj-ctl"><span class="mj-ctl-in">
 					<input type="password" id="wlanap_pass" name="wlanap_pass" class="form-control" minlength="8" maxlength="63" placeholder="Auto-generated 12-char password" value="<% attr_escape "$ap_cur_pass" %>">
 					</span></span>
-					<span class="mj-inline-act">
+					<span class="d-flex gap-2 mt-2">
 						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-toggle-pass">Show</button>
 						<button type="button" class="btn btn-sm btn-outline-secondary" id="wlanap-gen-pass">Generate 12-char</button>
 					</span>
