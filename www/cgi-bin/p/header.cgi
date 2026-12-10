@@ -343,6 +343,24 @@ if [ "$pagename" != "crashlog" ] && [ -d /etc/crash ] && crash_banner; then %>
     fixes it. None of them carries the fix itself: a control inside a banner is
     a banner that can never be one line, and these are on every page at once. %>
 
+<% if [ -r /var/run/wlanap/state ]; then
+	ap_st_mode=""; ap_st_ssid=""; ap_st_ip=""
+	while IFS="=" read -r _k _v; do
+		case "$_k" in
+			mode) ap_st_mode=$_v ;;
+			ssid) ap_st_ssid=$_v ;;
+			ip) ap_st_ip=$_v ;;
+		esac
+	done < /var/run/wlanap/state
+	ap_st_where=""
+	[ -n "$ap_st_ip" ] && ap_st_where=" (<code>$(esc "$ap_st_ip")</code>)"
+	if [ "$ap_st_mode" = "setup" ]; then
+		notice warn "<b>Temporary access point active</b> &mdash; this camera is not connected to a Wi-Fi network yet and is broadcasting <code>$(esc "$ap_st_ssid")</code>${ap_st_where}. It closes within a few minutes of the root password being set; configure Wi-Fi or switch the access point to a managed mode." '<a class="btn btn-sm btn-primary" href="network.cgi#wlanap">Wi-Fi &amp; AP settings</a>'
+	elif [ "$ap_st_mode" = "fallback" ]; then
+		notice warn "<b>Fallback access point active</b> &mdash; saved Wi-Fi is unreachable, so this camera is broadcasting <code>$(esc "$ap_st_ssid")</code>${ap_st_where}." '<a class="btn btn-sm btn-primary" href="network.cgi#wlanap">Network settings</a>'
+	fi
+fi %>
+
 <% if [ -z "$network_gateway" ]; then %>
 <%# What is known here is the absence of a default route, and that is what the
     sentence says. Naming the time server was a consequence nobody measured:

@@ -194,8 +194,90 @@
 	// text rather than being refused.
 	const IO = window.MajesticIpOctets;
 	if (IO) {
-		['network_address', 'network_netmask', 'network_gateway', 'network_fallback'].forEach((id) => IO.mount($('#' + id)));
+		['network_address', 'network_netmask', 'network_gateway', 'network_fallback', 'wlanap_ip'].forEach((id) => IO.mount($('#' + id)));
 		IO.mount($('#network_nameserver'), { textOk: true });
+	}
+
+	// Access Point card (#wlanap): password generator and live offline Wi-Fi QR
+	// code (www/a/qr.js). Managed modes are always WPA2-PSK (CCMP).
+	const apCard = $('#wlanap');
+	if (apCard) {
+		const ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+		const apMode = $('#wlanap_mode'), apSsid = $('#wlanap_ssid'), apPass = $('#wlanap_pass'), apIp = $('#wlanap_ip');
+		const qrBox = $('#wlanap-qr'), qrCap = $('#wlanap-qr-caption'), qrSsid = $('#wlanap-qr-ssid'), qrUrl = $('#wlanap-qr-url');
+		const defSsid = (qrBox && qrBox.dataset.defaultSsid) || 'OpenIPC';
+
+		const syncAp = () => {
+			const mode = apMode ? apMode.value : '';
+			if (apPass) apPass.required = (mode === 'auto' || mode === 'always');
+			// Preserve spaces verbatim to match what network.cgi saves; only empty uses the default.
+			const ssid = (apSsid && apSsid.value !== '') ? apSsid.value : defSsid;
+			const pass = apPass ? apPass.value : '';
+			const ip = (apIp && apIp.value !== '') ? apIp.value : '192.168.42.1';
+			if (qrSsid) qrSsid.textContent = ssid;
+			if (qrUrl) qrUrl.textContent = 'http://' + ip;
+			if (qrBox && window.MajesticQr) {
+				if (mode === 'off') {
+					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Access point is off. Choose Automatic fallback or Always on to generate a connect QR code.</p>';
+					if (qrCap) qrCap.hidden = true;
+				} else if (mode === '') {
+					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Default mode runs the setup access point on first boot only. Choose Automatic fallback or Always on to generate a connect QR code.</p>';
+					if (qrCap) qrCap.hidden = true;
+				} else if (pass.length < 8) {
+					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Enter or generate a password (8&ndash;63 chars) to render the connect QR code.</p>';
+					if (qrCap) qrCap.hidden = true;
+				} else {
+					const markup = window.MajesticQr.svg(window.MajesticQr.wifiPayload(ssid, pass, 'wpa2'), { size: 168 });
+					if (markup) {
+						qrBox.innerHTML = markup;
+						if (qrCap) qrCap.hidden = false;
+					} else {
+						qrBox.innerHTML = '<p class="x-small text-secondary mb-0">SSID and password exceed the QR code capacity; shorten them or connect manually.</p>';
+						if (qrCap) qrCap.hidden = true;
+					}
+				}
+			}
+		};
+
+		const genBtn = $('#wlanap-gen-pass');
+		if (genBtn && apPass) {
+			if (!window.crypto || !window.crypto.getRandomValues) {
+				genBtn.hidden = true;
+			} else {
+				genBtn.addEventListener('click', () => {
+					// Rejection sampling (248 = 8 * 31) avoids modulo bias over 31 symbols.
+					const buf = new Uint8Array(32);
+					let out = '';
+					while (out.length < 12) {
+						window.crypto.getRandomValues(buf);
+						for (let i = 0; i < buf.length && out.length < 12; i++) {
+							if (buf[i] < 248) out += ALPHABET[buf[i] % ALPHABET.length];
+						}
+					}
+					apPass.value = out;
+					apPass.type = 'text';
+					const tog = $('#wlanap-toggle-pass');
+					if (tog) tog.textContent = 'Hide';
+					syncAp();
+				});
+			}
+		}
+
+		const togBtn = $('#wlanap-toggle-pass');
+		if (togBtn && apPass) {
+			togBtn.addEventListener('click', () => {
+				const show = apPass.type === 'password';
+				apPass.type = show ? 'text' : 'password';
+				togBtn.textContent = show ? 'Hide' : 'Show';
+			});
+		}
+
+		[apMode, apSsid, apPass, apIp].forEach((el) => {
+			if (!el) return;
+			el.addEventListener('input', syncAp);
+			el.addEventListener('change', syncAp);
+		});
+		syncAp();
 	}
 
 	toggleStatic();
