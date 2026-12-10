@@ -355,7 +355,7 @@ if [ "$pagename" != "crashlog" ] && [ -d /etc/crash ] && crash_banner; then %>
 	ap_st_where=""
 	[ -n "$ap_st_ip" ] && ap_st_where=" (<code>$(esc "$ap_st_ip")</code>)"
 	if [ "$ap_st_mode" = "setup" ]; then
-		notice warn "<b>Temporary access point active</b> &mdash; this camera is not connected to a Wi-Fi network yet and is broadcasting <code>$(esc "$ap_st_ssid")</code>${ap_st_where}. Configure Wi-Fi or switch the access point to permanent mode before the 15-minute setup window closes." '<a class="btn btn-sm btn-primary" href="network.cgi#wlanap">Wi-Fi &amp; AP settings</a>'
+		notice warn "<b>Temporary access point active</b> &mdash; this camera is not connected to a Wi-Fi network yet and is broadcasting <code>$(esc "$ap_st_ssid")</code>${ap_st_where}. It closes within a few minutes of the root password being set; configure Wi-Fi or switch the access point to a managed mode." '<a class="btn btn-sm btn-primary" href="network.cgi#wlanap">Wi-Fi &amp; AP settings</a>'
 	elif [ "$ap_st_mode" = "fallback" ]; then
 		notice warn "<b>Fallback access point active</b> &mdash; saved Wi-Fi is unreachable, so this camera is broadcasting <code>$(esc "$ap_st_ssid")</code>${ap_st_where}." '<a class="btn btn-sm btn-primary" href="network.cgi#wlanap">Network settings</a>'
 	fi

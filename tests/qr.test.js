@@ -3,6 +3,7 @@
 // What fails silently: a QR code with a wrong format bit, version bit, finder
 // pattern, alignment offset or unescaped semicolon renders as a plausible
 // square that phones silently refuse to scan.
+const crypto = require('crypto');
 const { check, done } = require('./assert.js');
 const Q = require('../www/a/qr.js');
 
@@ -110,8 +111,9 @@ function verifyRoundTrip(input, expectedVersion) {
 		for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) mark(tr + r, tc + c);
 	for (let i = 8; i < n - 8; i++) { mark(6, i); mark(i, 6); }
 	const [totalData, ecLen, blocks, align] = vSpecs[q.version];
-	for (const ar of align) for (const ac of align) {
-		if (fn[ar][ac]) continue;
+	for (let i = 0; i < align.length; i++) for (let j = 0; j < align.length; j++) {
+		if ((i === 0 && j === 0) || (i === 0 && j === align.length - 1) || (i === align.length - 1 && j === 0)) continue;
+		const ar = align[i], ac = align[j];
 		for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) mark(ar + dr, ac + dc);
 	}
 	mark(n - 8, 8);
@@ -188,8 +190,83 @@ for (const [ver, sample] of versionSamples) {
 	check('V' + ver + ' round-trip + Table C.1/D.1 + zero RS syndromes (' + sample.length + 'B)', err === '', err);
 }
 
-// Reference check against known ISO/IEC 18004 Version 1-L byte-mode codeword vector for "A"
-// Data codewords: 0x40, 0x14, 0x10, 0xec, 0x11, 0xec, ... -> RS EC bytes = [0x9f, 0x16, 0x5c, 0x62, 0xc9, 0x50, 0x91]
-check('V1-L reference decode of "A" succeeds with zero syndromes', verifyRoundTrip('A', 1) === '');
+// Known-answer vectors verified against libqrencode (qrencode -l L -8):
+// SHA-256 of the full canonical module matrix (all function patterns excluding
+// format strips, plus unmasked data+EC modules) so any placement, alignment,
+// version-info, interleaving, or RS error fails independently of our decoder.
+function canonicalSha256(q) {
+	const n = q.size, m = q.modules;
+	let fmt = 0;
+	for (let i = 0; i <= 5; i++) fmt = (fmt << 1) | m[8][i];
+	fmt = (fmt << 1) | m[8][7];
+	fmt = (fmt << 1) | m[8][8];
+	fmt = (fmt << 1) | m[7][8];
+	for (let i = 5; i >= 0; i--) fmt = (fmt << 1) | m[i][8];
+	const mask = formatTableL.indexOf(fmt);
+	if (mask < 0) return '';
+	const fn = Array.from({ length: n }, () => new Uint8Array(n));
+	const mark = (r, c) => { if (r >= 0 && r < n && c >= 0 && c < n) fn[r][c] = 1; };
+	for (const [tr, tc] of [[0, 0], [0, n - 7], [n - 7, 0]])
+		for (let r = -1; r <= 7; r++) for (let c = -1; c <= 7; c++) mark(tr + r, tc + c);
+	for (let i = 8; i < n - 8; i++) { mark(6, i); mark(i, 6); }
+	const align = vSpecs[q.version][3];
+	for (let i = 0; i < align.length; i++) for (let j = 0; j < align.length; j++) {
+		if ((i === 0 && j === 0) || (i === 0 && j === align.length - 1) || (i === align.length - 1 && j === 0)) continue;
+		for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) mark(align[i] + dr, align[j] + dc);
+	}
+	mark(n - 8, 8);
+	for (let i = 0; i <= 8; i++) if (i !== 6) { mark(8, i); mark(i, 8); }
+	for (let i = 0; i < 8; i++) mark(8, n - 1 - i);
+	for (let i = 0; i < 7; i++) mark(n - 1 - i, 8);
+	if (q.version >= 7) {
+		for (let i = 0; i < 18; i++) {
+			const a = Math.floor(i / 3), b = n - 11 + (i % 3);
+			mark(a, b); mark(b, a);
+		}
+	}
+	const maskFn = (r, c) => [
+		(r + c) % 2 === 0, r % 2 === 0, c % 3 === 0, (r + c) % 3 === 0,
+		((r >> 1) + Math.floor(c / 3)) % 2 === 0, ((r * c) % 2 + (r * c) % 3) === 0,
+		(((r * c) % 2 + (r * c) % 3) % 2) === 0, (((r + c) % 2 + (r * c) % 3) % 2) === 0,
+	][mask];
+	const isFmt = (r, c) => (r === 8 && (c <= 8 || c >= n - 8)) || (c === 8 && (r <= 8 || r >= n - 7));
+	const buf = new Uint8Array(n * n);
+	for (let r = 0; r < n; r++) {
+		for (let c = 0; c < n; c++) {
+			buf[r * n + c] = isFmt(r, c) ? 0 : (fn[r][c] ? m[r][c] : (m[r][c] ^ (maskFn(r, c) ? 1 : 0)));
+		}
+	}
+	return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+const refVectors = [
+	[1, 'OpenIPC_13bd', '6bf372a48254506728736e40cb10b35c14d506b5c40326c56bfccd8cf589930b'],
+	[3, typical, '26b481a457c4cb65be5087202a219a8ce425b685c6e9c2db614c7deec7a2cbb8'],
+	[6, Q.wifiPayload('a'.repeat(32), 'b'.repeat(63), 'wpa2'), 'bbd60a4679218e520497d7450311985f5b995f0d91486e064111469ca7380141'],
+	[7, Q.wifiPayload('a'.repeat(32), ';'.repeat(50), 'wpa2'), '6e4d2225e8bf2eb1d8d75743262e8f6a53a358cec2482146c533bb1f8d58c0b7'],
+	[8, Q.wifiPayload(';'.repeat(25), '\\'.repeat(55), 'wpa2'), '2480fb0998e1b641c970506dc6df3931a23ebfb28874b36fd1691219fa337184'],
+	[9, worstWifi, '1eedb606bc7adc30e42ccb24832bc830e9eb8b393356558bbff5539850ace529'],
+];
+for (const [ver, sample, wantHash] of refVectors) {
+	const got = canonicalSha256(Q.encode(sample));
+	check('V' + ver + ' matches libqrencode reference matrix digest', got === wantHash, got);
+}
+
+// Explicit check that V7..V9 draw the middle alignment patterns sitting on the timing lines.
+for (const [ver, sample, mid] of [
+	[7, Q.wifiPayload('a'.repeat(32), ';'.repeat(50), 'wpa2'), 22],
+	[8, Q.wifiPayload(';'.repeat(25), '\\'.repeat(55), 'wpa2'), 24],
+	[9, worstWifi, 26],
+]) {
+	const q = Q.encode(sample);
+	let ok = true;
+	for (const [ar, ac] of [[6, mid], [mid, 6]]) {
+		for (let dr = -2; dr <= 2; dr++) for (let dc = -2; dc <= 2; dc++) {
+			const want = Math.max(Math.abs(dr), Math.abs(dc)) !== 1 ? 1 : 0;
+			if (q.modules[ar + dr][ac + dc] !== want) ok = false;
+		}
+	}
+	check('V' + ver + ' draws timing-line alignment patterns at (6,' + mid + ') and (' + mid + ',6)', ok);
+}
 
 done();

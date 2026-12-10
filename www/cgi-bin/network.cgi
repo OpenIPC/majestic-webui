@@ -598,11 +598,11 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 				[ "$_req_host" = "$HTTP_HOST" ] || redirect_back "danger" "Cross-site request refused."
 			fi
 			case "$POST_wlanap_mode" in
-				off|auto|always) ;;
-				*) set_error_flag "Choose Off, Automatic fallback, or Always on." ;;
+				""|off|auto|always) ;;
+				*) set_error_flag "Choose Default, Off, Automatic fallback, or Always on." ;;
 			esac
-			if [ "${#POST_wlanap_ssid}" -gt 32 ]; then
-				set_error_flag "Access point name must be 32 characters or fewer."
+			if [ "$(printf '%s' "$POST_wlanap_ssid" | wc -c)" -gt 32 ]; then
+				set_error_flag "Access point name must be 32 bytes or fewer."
 			fi
 			if [ "$(printf '%s' "$POST_wlanap_ssid" | tr -d '\r\n')" != "$POST_wlanap_ssid" ]; then
 				set_error_flag "Access point name cannot contain line breaks."
@@ -630,13 +630,19 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			fi
 			if [ -z "$error" ]; then
 				ap_save_pass=$POST_wlanap_pass
-				if [ "$POST_wlanap_mode" != "off" ] && [ -z "$ap_save_pass" ]; then
-					if ! ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>&1) || [ "${#ap_save_pass}" -lt 8 ] || [ "${#ap_save_pass}" -gt 63 ]; then
-						redirect_back "danger" "Could not generate an access point password: $(esc "$ap_save_pass")"
+				if [ "$POST_wlanap_mode" = "auto" ] || [ "$POST_wlanap_mode" = "always" ]; then
+					if [ -z "$ap_save_pass" ]; then
+						if ! ap_save_pass=$(/etc/init.d/S41wlanap ensure-pass 2>&1) || [ "${#ap_save_pass}" -lt 8 ] || [ "${#ap_save_pass}" -gt 63 ]; then
+							redirect_back "danger" "Could not generate an access point password: $(esc "$ap_save_pass")"
+						fi
 					fi
 				fi
 				ap_save_err=""
-				out=$(fw_setenv wlanap "$POST_wlanap_mode" 2>&1) || ap_save_err="wlanap: $out"
+				if [ -n "$POST_wlanap_mode" ]; then
+					out=$(fw_setenv wlanap "$POST_wlanap_mode" 2>&1) || ap_save_err="wlanap: $out"
+				else
+					out=$(fw_setenv wlanap 2>&1) || ap_save_err="wlanap: $out"
+				fi
 				if [ -z "$ap_save_err" ]; then
 					if [ -n "$POST_wlanap_ssid" ]; then
 						out=$(fw_setenv wlanapssid "$POST_wlanap_ssid" 2>&1) || ap_save_err="wlanapssid: $out"
@@ -1196,15 +1202,16 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 	fi
 	ap_cur_mode=$wlanap_mode
 	case "$ap_cur_mode" in
+		off|0|false|no|OFF|FALSE|NO) ap_cur_mode=off ;;
 		auto|AUTO) ap_cur_mode=auto ;;
 		always|on|1|true|yes|ALWAYS|ON|TRUE|YES) ap_cur_mode=always ;;
-		*) ap_cur_mode=off ;;
+		*) ap_cur_mode="" ;;
 	esac
 	ap_cur_pass=$wlanap_pass
 	if [ -z "$ap_cur_pass" ] && [ -r /etc/wlanap.pass ]; then
 		read -r ap_cur_pass 2>/dev/null < /etc/wlanap.pass
 	fi
-	ap_badge="${ap_live_mode:-$ap_cur_mode}"
+	ap_badge="${ap_live_mode:-${ap_cur_mode:-default}}"
 	ap_has_conc=0
 	ap_has_wlan=0
 	[ -e /sys/class/net/wlan0 ] && ap_has_wlan=1
@@ -1224,6 +1231,7 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 					<label for="wlanap_mode" class="form-label">Mode</label>
 					<span class="mj-ctl"><span class="mj-ctl-in">
 					<select class="form-select" id="wlanap_mode" name="wlanap_mode">
+						<option value=""<% [ -z "$ap_cur_mode" ] && printf ' selected' %>>Default &mdash; setup access point on first boot only</option>
 						<option value="off"<% [ "$ap_cur_mode" = "off" ] && printf ' selected' %>>Off &mdash; disabled</option>
 						<option value="auto"<% [ "$ap_cur_mode" = "auto" ] && printf ' selected' %>>Automatic fallback &mdash; on only when Wi-Fi is down</option>
 						<option value="always"<% [ "$ap_cur_mode" = "always" ] && printf ' selected' %>>Always on &mdash; permanent access point<% [ "$ap_has_conc" = 1 ] && printf ' (wlan1)' %></option>

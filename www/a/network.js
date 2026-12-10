@@ -208,7 +208,7 @@
 		const defSsid = (qrBox && qrBox.dataset.defaultSsid) || 'OpenIPC';
 
 		const syncAp = () => {
-			const mode = apMode ? apMode.value : 'off';
+			const mode = apMode ? apMode.value : '';
 			// Preserve spaces verbatim to match what network.cgi saves; only empty uses the default.
 			const ssid = (apSsid && apSsid.value !== '') ? apSsid.value : defSsid;
 			const pass = apPass ? apPass.value : '';
@@ -218,6 +218,9 @@
 			if (qrBox && window.MajesticQr) {
 				if (mode === 'off') {
 					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Access point is off. Choose Automatic fallback or Always on to generate a connect QR code.</p>';
+					if (qrCap) qrCap.hidden = true;
+				} else if (mode === '') {
+					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Default mode runs the setup access point on first boot only. Choose Automatic fallback or Always on to generate a connect QR code.</p>';
 					if (qrCap) qrCap.hidden = true;
 				} else if (pass.length < 8) {
 					qrBox.innerHTML = '<p class="x-small text-secondary mb-0">Enter or generate a password (8&ndash;63 chars) to render the connect QR code.</p>';
