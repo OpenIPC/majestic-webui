@@ -404,11 +404,21 @@
 	// so this only ever arms itself after sawFlash.
 	const QUIET_MS = 15000;
 
-	// The version this page was rendered with, compared against the rebooted
-	// camera's. A failed sysupgrade reboots too, so "it answered again" is not
-	// evidence that anything was flashed (issue #120, t31x).
+	// The version and build identity this page was rendered with, compared
+	// against the rebooted camera's. A failed sysupgrade reboots too, so "it
+	// answered again" is not evidence that anything was flashed (issue #120,
+	// t31x). data-build carries commit, rootfs timestamp and kernel build so
+	// two nightlies from the same day (same YY.MM.DD) or a kernel-only flash
+	// are not misread as an unapplied update.
+	function installedBuild(el) {
+		if (!el) return '';
+		const v = (el.dataset && el.dataset.build) ||
+			(typeof el.getAttribute === 'function' && el.getAttribute('data-build')) || '';
+		return String(v).trim();
+	}
 	const installedEl = $('#fw-installed');
 	const installedBefore = installedEl ? installedEl.textContent.trim() : '';
+	const buildBefore = installedBuild(installedEl);
 
 	function status(cls, msg) {
 		const s = $('#fw-status');
@@ -823,12 +833,15 @@
 			// the camera came back — report it so the caller sends us to sign in,
 			// rather than treating it as "still unknown" like an unreachable camera.
 			if (r.status === 401 || r.status === 403) return { needsAuth: true };
-			if (!r.ok) return { version: null };
+			if (!r.ok) return { version: null, build: '' };
 			const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
 			const el = doc.getElementById('fw-installed');
-			return { version: el ? el.textContent.trim() : null };
+			return {
+				version: el ? el.textContent.trim() : null,
+				build: installedBuild(el),
+			};
 		} catch (err) {
-			return { version: null };
+			return { version: null, build: '' };
 		} finally {
 			clearTimeout(to);
 		}
@@ -850,7 +863,7 @@
 		status('warning', 'Camera is back — checking the installed version…');
 		// It answers / as soon as majestic is up, which can be before the CGI is
 		// ready, so give the version a few tries before settling for "unknown".
-		let now = null;
+		let now = null, buildNow = '';
 		for (let i = 0; i < 5 && now === null; i++) {
 			if (i) await new Promise(r => setTimeout(r, 2000));
 			const res = await installedNow();
@@ -867,6 +880,7 @@
 				return;
 			}
 			now = res.version;
+			buildNow = res.build || '';
 		}
 		// Attached to an upgrade this page did not start: we never saw whether it
 		// was an update, a reinstall or a reset, so we cannot call the version it
@@ -877,7 +891,9 @@
 			setTimeout(() => location.href = 'dashboard.cgi', 1500);
 			return;
 		}
-		if (now && installedBefore && now === installedBefore && !forced) {
+		const unchanged = buildBefore ? (buildNow === buildBefore)
+			: (installedBefore && now === installedBefore);
+		if (now && unchanged && !forced) {
 			if (noop) {
 				// sysupgrade said so itself: the image offered was the one already
 				// installed, so it wrote nothing. Nothing failed — so lead with the

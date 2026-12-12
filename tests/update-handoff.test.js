@@ -62,7 +62,8 @@ function makeStream(signal) {
 }
 
 // `answer` decides what port 80 says to each ping: 'down', 'camera', 'follower'.
-function start(answer) {
+function start(answer, opts) {
+	opts = opts || {};
 	const els = {};
 	for (const id of ['fw-output', 'fw-installed', 'fw-status', 'fw-controls',
 		'fw-progress', 'fw-progress-hl', 'fw-steps', 'fw-meter', 'fw-meter-what',
@@ -81,7 +82,8 @@ function start(answer) {
 	els['fw_rootfs'].checked = true;
 	els['fw-inflight'].dataset.active = '0';
 	els['fw-head'].dataset = { fwState: 'available', fwLatest: 'nightly-1', mjVersion: '', socVendor: 'hisilicon' };
-	els['fw-installed'].textContent = 'old';
+	els['fw-installed'].textContent = (opts.before && opts.before.version) || 'old';
+	if (opts.before && opts.before.build) els['fw-installed'].dataset.build = opts.before.build;
 
 	let now = 0, seq = 0;
 	const timers = new Map();
@@ -100,7 +102,25 @@ function start(answer) {
 		performance: { now: () => now },
 		location: env.location,
 		WebSocket,
-		DOMParser: function () {},
+		DOMParser: function () {
+			this.parseFromString = (html) => ({
+				getElementById(id) {
+					if (id !== 'fw-installed') return null;
+					const m = String(html).match(/<dd\b([^>]*)id="fw-installed"([^>]*)>([^<]*)<\/dd>/);
+					if (!m) return null;
+					const attrs = m[1] + ' ' + m[2];
+					const bm = attrs.match(/\bdata-build="([^"]*)"/);
+					const el = makeEl('fw-installed');
+					el.textContent = m[3];
+					if (bm) {
+						el.dataset.build = bm[1];
+						el.attrs['data-build'] = bm[1];
+					}
+					el.getAttribute = (k) => (k in el.attrs ? el.attrs[k] : null);
+					return el;
+				},
+			});
+		},
 		document: {
 			readyState: 'complete', addEventListener() {},
 			getElementById: (id) => els[id] || null,
@@ -117,6 +137,9 @@ function start(answer) {
 			if (u.indexOf('/metrics') !== -1) return Promise.reject(new Error('no metrics here'));
 			if (u.indexOf('update.cgi') !== -1) {
 				env.versionReads++;
+				if (opts.after) {
+					return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(opts.after) });
+				}
 				return Promise.resolve({ ok: false, status: 401 });
 			}
 			const ping = { signal: init.signal, what: answer(env.pings.length) };
@@ -376,6 +399,68 @@ const camera = (n) => (i) => (i < n ? 'follower' : 'camera');
 		check('leaving the page on the log', r.env.location.href === undefined, r.env.location.href);
 		check('and the transcript does not say the flash went on',
 			!r.env.notes.some((n) => /carries on/.test(n)), JSON.stringify(r.env.notes));
+	}
+
+	group('post-reboot version check tells same-day builds apart');
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: {
+				version: '2.6.12.11-ultimate',
+				build: '2.6.12.11-ultimate|master+1172bb2, 2026-12-11|1796966100|#1 Fri Dec 11 05:15:13 UTC 2026',
+			},
+			after: '<dd id="fw-installed" data-build="2.6.12.11-ultimate|master+0c0b7d1, 2026-12-11|1797016500|#1 Fri Dec 11 19:15:16 UTC 2026">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('same-day nightly with a new commit reports Updated, not a failure',
+			/alert-success/.test(r.cls()) && /Updated — now running 2\.6\.12\.11-ultimate\./.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const same = '2.6.12.11-ultimate|master+1172bb2, 2026-12-11|1796966100|#1 Fri Dec 11 05:15:13 UTC 2026';
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: { version: '2.6.12.11-ultimate', build: same },
+			after: '<dd id="fw-installed" data-build="' + same + '">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('unchanged data-build after a reboot still reports the update did not apply',
+			/alert-danger/.test(r.cls()) && /did not apply/.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: {
+				version: '2.6.12.11-ultimate',
+				build: '2.6.12.11-ultimate|master+1172bb2, 2026-12-11|1796966100|#1 Fri Dec 11 05:15:13 UTC 2026',
+			},
+			after: '<dd id="fw-installed" data-build="2.6.12.11-ultimate|master+1172bb2, 2026-12-11|1796966100|#1 Fri Dec 11 19:15:16 UTC 2026">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('kernel-only flash with unchanged rootfs reports Updated',
+			/alert-success/.test(r.cls()) && /Updated/.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: {
+				version: '2.6.12.11-ultimate',
+				build: '2.6.12.11-ultimate|master+0c0b7d1, 2026-12-11|1797016500|#1 Fri Dec 11 19:15:16 UTC 2026',
+			},
+			after: '<dd id="fw-installed">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('downgrade to an older same-day WebUI without data-build reports Updated',
+			/alert-success/.test(r.cls()) && /Updated/.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: { version: '2.6.12.11-ultimate' },
+			after: '<dd id="fw-installed">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('without data-build, falls back to visible version and flags unchanged',
+			/alert-danger/.test(r.cls()) && /did not apply/.test(r.status()),
+			r.cls() + ': ' + r.status());
 	}
 
 	done();
