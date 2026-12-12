@@ -1346,6 +1346,50 @@
 		}
 	});
 
+	// Copy-log button in the progress box: always selects the whole <pre> so
+	// even if clipboard access is refused (plain HTTP / strict browser) the
+	// user is left with a full selection ready for a system Copy.
+	let copyLogTimer = null;
+	const copyLogBtn = $('#fw-copy-log');
+	if (copyLogBtn) copyLogBtn.addEventListener('click', () => {
+		const out = $('#fw-output');
+		const text = out ? out.textContent || '' : '';
+		if (!text) return;
+		if (typeof window.getSelection === 'function' && typeof document.createRange === 'function') {
+			const range = document.createRange();
+			range.selectNodeContents(out);
+			const sel = window.getSelection();
+			if (sel) {
+				sel.removeAllRanges();
+				sel.addRange(range);
+			}
+		}
+		const flash = copied => {
+			clearTimeout(copyLogTimer);
+			if (copied) copyLogBtn.classList.add('is-copied');
+			else copyLogBtn.classList.remove('is-copied');
+			const label = copied ? 'Copied' : 'Selected — press Ctrl+C to copy';
+			copyLogBtn.title = label;
+			copyLogBtn.setAttribute('aria-label', label);
+			copyLogTimer = setTimeout(() => {
+				copyLogBtn.classList.remove('is-copied');
+				copyLogBtn.title = 'Copy log';
+				copyLogBtn.setAttribute('aria-label', 'Copy log');
+			}, 1500);
+		};
+		const tryExec = () => {
+			let ok = false;
+			try { ok = typeof document.execCommand === 'function' && !!document.execCommand('copy'); } catch (e) {}
+			flash(ok);
+		};
+		if (typeof navigator !== 'undefined' && navigator.clipboard &&
+			typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
+			navigator.clipboard.writeText(text).then(() => flash(true), tryExec);
+		} else {
+			tryExec();
+		}
+	});
+
 	async function upload() {
 		const f = $('#fw-file').files[0];
 		if (!f) { status('danger', 'Choose a firmware .tgz first.'); return; }

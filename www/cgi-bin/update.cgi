@@ -692,7 +692,13 @@
 
 	<div class="card mt-4"><div class="card-body">
 		<% card_head "Progress" "sysupgrade" %>
-		<pre id="fw-output" class="border rounded p-2 bg-body-tertiary mb-0" style="height:50vh;overflow:auto;white-space:pre-wrap;font-size:12px"></pre>
+		<div class="mj-fw-logwrap">
+			<button type="button" id="fw-copy-log" class="mj-fw-logcopy" title="Copy log" aria-label="Copy log">
+				<svg class="mj-ico-copy" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>
+				<svg class="mj-ico-ok" viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5 6.5 12 13 4.5"/></svg>
+			</button>
+			<pre id="fw-output" class="border rounded p-2 bg-body-tertiary mb-0" style="height:50vh;overflow:auto;white-space:pre-wrap;font-size:12px"></pre>
+		</div>
 	</div></div>
 </div>
 
