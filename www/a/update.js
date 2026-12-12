@@ -68,10 +68,10 @@
 		const lines = (sectionTail + chunk).split('\n');
 		sectionTail = lines.pop();
 		for (const raw of lines) {
-			const line = raw.replace(/\r/g, '').trim();
+			const line = raw.replace(/\u001b\[[0-9;]*m/g, '').replace(/\r/g, '').trim();
 			if (/^Kernel$/i.test(line)) section = 'kernel';
 			else if (/^(?:Verify|RootFS)$/i.test(line)) section = 'rootfs';
-			else if (/^(?:OverlayFS|Firmware \(combined image\))$/i.test(line)) section = '';
+			else if (/^(?:OverlayFS|Firmware(?: \((?:combined|split NOR) image\))?)$/i.test(line)) section = '';
 			else if (noopMarker.test(line)) {
 				if (section === 'kernel') skipKernel = true;
 				else if (section === 'rootfs') skipRootfs = true;
