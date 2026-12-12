@@ -1071,14 +1071,15 @@ update_caminfo() {
 				ptz_support="1"; ptz_backend="gpio"
 			fi
 			;;
-		pelco-d|pelco-xm|ms41908|gpiostep|visca)
-			# All five are motors majestic itself drives -- the two XiongMai
+		pelco-d|pelco-xm|ms41908|gpiostep|kmotor|visca)
+			# All six are motors majestic itself drives -- the two XiongMai
 			# near-Pelco variants over a UART, a Sony VISCA zoom block's lens
 			# MCU over a UART (the XiongMai N51813L), the Panasonic MS41908M SPI
 			# stepper on the Hi3516A V100 boards, which has no UART MCU and is
 			# stepped straight off the ISP by the majestic-af plugin, and a
 			# pan/tilt head of plain GPIO steppers behind the gpiostep kernel
-			# module, which majestic-af drives the same way. The WebUI does not
+			# module, which majestic-af drives the same way, and a Xiongmai V200
+			# pan/tilt head on its motor driver (kmotor). The WebUI does not
 			# touch any of those wires; it asks majestic (mj_ptz) and POSTs
 			# verbs to its /ptz, so the pad is the same for all of them and the
 			# axes it renders come from ptz_caps, not the wire.
@@ -1138,10 +1139,10 @@ update_caminfo() {
 	# a VISCA block without a head draws no pan or tilt buttons that move
 	# nothing, and grows them once ptz.head gives it a head.
 	[ -z "$ptz_caps" ] && [ -n "$ptz_line" ] && ptz_caps=$(mj_ptz_axes "$ptz_line")
-	# A gpiostep head pans and tilts and has nothing else to drive, so its
+	# A gpiostep or kmotor head pans and tilts and has nothing else to drive, so its
 	# full capability is those two: an unset ptz_caps must not draw zoom and
 	# focus buttons that move nothing.
-	[ -z "$ptz_caps" ] && [ "$ptz_control" = gpiostep ] && ptz_caps="pan tilt"
+	case "$ptz_control" in gpiostep|kmotor) [ -n "$ptz_caps" ] || ptz_caps="pan tilt" ;; esac
 
 	# Autofocus has NO cached flag here, deliberately, and this comment is the
 	# tombstone of the one that used to be.
