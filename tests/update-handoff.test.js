@@ -62,7 +62,8 @@ function makeStream(signal) {
 }
 
 // `answer` decides what port 80 says to each ping: 'down', 'camera', 'follower'.
-function start(answer) {
+function start(answer, opts) {
+	opts = opts || {};
 	const els = {};
 	for (const id of ['fw-output', 'fw-installed', 'fw-status', 'fw-controls',
 		'fw-progress', 'fw-progress-hl', 'fw-steps', 'fw-meter', 'fw-meter-what',
@@ -77,11 +78,16 @@ function start(answer) {
 		li.dataset.step = step;
 		els['fw-steps'].children.push(li);
 	}
-	els['fw_kernel'].checked = true;
-	els['fw_rootfs'].checked = true;
+	els['fw_kernel'].checked = opts.kernel !== undefined ? opts.kernel : true;
+	els['fw_rootfs'].checked = opts.rootfs !== undefined ? opts.rootfs : true;
 	els['fw-inflight'].dataset.active = '0';
 	els['fw-head'].dataset = { fwState: 'available', fwLatest: 'nightly-1', mjVersion: '', socVendor: 'hisilicon' };
-	els['fw-installed'].textContent = 'old';
+	els['fw-installed'].textContent = (opts.before && opts.before.version) || 'old';
+	if (opts.before) {
+		if (opts.before.build) els['fw-installed'].dataset.build = opts.before.build;
+		if (opts.before.stamp) els['fw-installed'].dataset.stamp = opts.before.stamp;
+		if (opts.before.kernel) els['fw-installed'].dataset.kernel = opts.before.kernel;
+	}
 
 	let now = 0, seq = 0;
 	const timers = new Map();
@@ -100,7 +106,27 @@ function start(answer) {
 		performance: { now: () => now },
 		location: env.location,
 		WebSocket,
-		DOMParser: function () {},
+		DOMParser: function () {
+			this.parseFromString = (html) => ({
+				getElementById(id) {
+					if (id !== 'fw-installed') return null;
+					const m = String(html).match(/<dd\b([^>]*)id="fw-installed"([^>]*)>([^<]*)<\/dd>/);
+					if (!m) return null;
+					const attrs = m[1] + ' ' + m[2];
+					const el = makeEl('fw-installed');
+					el.textContent = m[3];
+					for (const name of ['build', 'stamp', 'kernel']) {
+						const am = attrs.match(new RegExp('\\bdata-' + name + '="([^"]*)"'));
+						if (am) {
+							el.dataset[name] = am[1];
+							el.attrs['data-' + name] = am[1];
+						}
+					}
+					el.getAttribute = (k) => (k in el.attrs ? el.attrs[k] : null);
+					return el;
+				},
+			});
+		},
 		document: {
 			readyState: 'complete', addEventListener() {},
 			getElementById: (id) => els[id] || null,
@@ -117,6 +143,9 @@ function start(answer) {
 			if (u.indexOf('/metrics') !== -1) return Promise.reject(new Error('no metrics here'));
 			if (u.indexOf('update.cgi') !== -1) {
 				env.versionReads++;
+				if (opts.after) {
+					return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(opts.after) });
+				}
 				return Promise.resolve({ ok: false, status: 401 });
 			}
 			const ping = { signal: init.signal, what: answer(env.pings.length) };
@@ -376,6 +405,111 @@ const camera = (n) => (i) => (i < n ? 'follower' : 'camera');
 		check('leaving the page on the log', r.env.location.href === undefined, r.env.location.href);
 		check('and the transcript does not say the flash went on',
 			!r.env.notes.some((n) => /carries on/.test(n)), JSON.stringify(r.env.notes));
+	}
+
+	group('post-reboot version check tells same-day builds apart');
+	const B1 = {
+		version: '2.6.12.11-ultimate',
+		build: 'master+1172bb2, 2026-12-11',
+		stamp: '1796966100',
+		kernel: '#1 Fri Dec 11 05:15:13 UTC 2026',
+	};
+	const ddOf = (o) => '<dd id="fw-installed"' +
+		('build' in o ? ' data-build="' + o.build + '"' : '') +
+		('stamp' in o ? ' data-stamp="' + o.stamp + '"' : '') +
+		('kernel' in o ? ' data-kernel="' + o.kernel + '"' : '') +
+		'>' + o.version + '</dd>';
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: B1,
+			after: ddOf({
+				version: '2.6.12.11-ultimate',
+				build: 'master+0c0b7d1, 2026-12-11',
+				stamp: '1797016500',
+				kernel: '#1 Fri Dec 11 19:15:16 UTC 2026',
+			}),
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('same-day nightly with a new commit and kernel reports Updated',
+			/alert-success/.test(r.cls()) && /Updated — now running 2\.6\.12\.11-ultimate\./.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: B1,
+			after: ddOf(B1),
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('unchanged kernel and rootfs after reboot still reports did not apply',
+			/alert-danger/.test(r.cls()) && /did not apply/.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			kernel: true, rootfs: false,
+			before: B1,
+			after: ddOf(Object.assign({}, B1, { kernel: '#1 Fri Dec 11 19:15:16 UTC 2026' })),
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('kernel-only flash with rootfs unchecked reports Updated',
+			/alert-success/.test(r.cls()) && /Updated/.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			kernel: true, rootfs: true,
+			before: B1,
+			after: ddOf(Object.assign({}, B1, { kernel: '#1 Fri Dec 11 19:15:16 UTC 2026' })),
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('two-partition flash where only kernel changed warns and stays on the log',
+			/alert-warning/.test(r.cls()) && /only the kernel changed/.test(r.status()) &&
+			r.env.location.href === undefined,
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: B1,
+			after: ddOf(Object.assign({}, B1, { kernel: '#1 Fri Dec 11 19:15:16 UTC 2026' })),
+		}).feed(HANDOFF, 'Write failed. Aborting.\n').close();
+		await r.advance(4000);
+		check('post-flash abort is preserved after reboot instead of reporting Updated',
+			/alert-danger/.test(r.cls()) && /aborted after flashing began/.test(r.status()) &&
+			r.env.location.href === undefined,
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: B1,
+			after: '<dd id="fw-installed">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('same-day reboot onto older WebUI without data-* attributes reports inconclusive',
+			/alert-warning/.test(r.cls()) && /could not be verified/.test(r.status()) &&
+			r.env.location.href === undefined,
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const noStamp = { version: B1.version, build: B1.build, stamp: '', kernel: B1.kernel };
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			kernel: false, rootfs: true,
+			before: noStamp,
+			after: ddOf(noStamp),
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('absent TIME_STAMP with unchanged commit reports inconclusive rather than failed',
+			/alert-warning/.test(r.cls()) && /could not be verified/.test(r.status()),
+			r.cls() + ': ' + r.status());
+	}
+	{
+		const r = start((i) => (i === 0 ? 'down' : 'camera'), {
+			before: { version: '2.6.12.11-ultimate' },
+			after: '<dd id="fw-installed">2.6.12.11-ultimate</dd>',
+		}).feed(HANDOFF).close();
+		await r.advance(4000);
+		check('legacy pre-upgrade page without data-* still falls back to visible version',
+			/alert-danger/.test(r.cls()) && /did not apply/.test(r.status()),
+			r.cls() + ': ' + r.status());
 	}
 
 	done();

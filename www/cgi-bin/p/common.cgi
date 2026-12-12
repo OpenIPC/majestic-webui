@@ -160,7 +160,17 @@ field_password() {
 # would put the entity on screen instead of breaking the line. Everything else
 # that could close the attribute or open a tag is neutralised, so a prompt is
 # free to contain a quote without silently truncating the element it lives in.
+# Pass --literal for device- or command-derived values so numeric references
+# are never unescaped back into HTML entities.
 attr_escape() {
+	if [ "$1" = "--literal" ]; then
+		printf '%s' "$2" | sed \
+			-e 's/&/\&amp;/g' \
+			-e 's/</\&lt;/g' \
+			-e 's/>/\&gt;/g' \
+			-e 's/"/\&quot;/g'
+		return
+	fi
 	printf '%s' "$1" | sed \
 		-e 's/&/\&amp;/g' \
 		-e 's/</\&lt;/g' \
