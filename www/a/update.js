@@ -378,6 +378,7 @@
 	// so confirmUpgrade cannot judge the version it comes back on as pass or
 	// fail — it just reports what is running and moves on.
 	let reattached = false;
+	let wantKernel = false, wantRootfs = false;
 
 	// When this run began, so a camera's own uptime can be read as "it booted
 	// during this upgrade". See rebootedAlready().
@@ -404,21 +405,29 @@
 	// so this only ever arms itself after sawFlash.
 	const QUIET_MS = 15000;
 
-	// The version and build identity this page was rendered with, compared
-	// against the rebooted camera's. A failed sysupgrade reboots too, so "it
-	// answered again" is not evidence that anything was flashed (issue #120,
-	// t31x). data-build carries commit, rootfs timestamp and kernel build so
-	// two nightlies from the same day (same YY.MM.DD) or a kernel-only flash
-	// are not misread as an unapplied update.
-	function installedBuild(el) {
+	// The version and per-partition build identity this page was rendered with,
+	// compared against the rebooted camera's. A failed sysupgrade reboots too,
+	// so "it answered again" is not evidence that anything was flashed (issue
+	// #120, t31x). Rootfs (data-build/data-stamp) and kernel (data-kernel) stay
+	// separate so same-day nightlies, kernel-only flashes and partial failures
+	// are told apart honestly.
+	function readAttr(el, prop, attr) {
 		if (!el) return '';
-		const v = (el.dataset && el.dataset.build) ||
-			(typeof el.getAttribute === 'function' && el.getAttribute('data-build')) || '';
+		const v = (el.dataset && el.dataset[prop]) ||
+			(typeof el.getAttribute === 'function' && el.getAttribute(attr)) || '';
 		return String(v).trim();
 	}
-	const installedEl = $('#fw-installed');
-	const installedBefore = installedEl ? installedEl.textContent.trim() : '';
-	const buildBefore = installedBuild(installedEl);
+	function readInstalled(el) {
+		if (!el) return null;
+		return {
+			version: el.textContent.trim(),
+			build: readAttr(el, 'build', 'data-build'),
+			stamp: readAttr(el, 'stamp', 'data-stamp'),
+			kernel: readAttr(el, 'kernel', 'data-kernel'),
+		};
+	}
+	const installedBefore = readInstalled($('#fw-installed')) ||
+		{ version: '', build: '', stamp: '', kernel: '' };
 
 	function status(cls, msg) {
 		const s = $('#fw-status');
@@ -772,6 +781,8 @@
 		resetRunState();
 		forced = p.force;
 		reattached = false;
+		wantKernel = !!p.kernel;
+		wantRootfs = !!p.rootfs;
 		status('warning', 'Preparing — freeing memory…');
 		connectUpgrade(ws => {
 			ws.send(JSON.stringify(p));
@@ -790,6 +801,8 @@
 		resetRunState();
 		forced = false;
 		reattached = true;
+		wantKernel = false;
+		wantRootfs = false;
 		status('warning', 'An upgrade is in progress — do not power off…');
 		connectUpgrade(() => {
 			// If the socket opens but nothing arrives, the upgrade ended between the
@@ -833,15 +846,12 @@
 			// the camera came back — report it so the caller sends us to sign in,
 			// rather than treating it as "still unknown" like an unreachable camera.
 			if (r.status === 401 || r.status === 403) return { needsAuth: true };
-			if (!r.ok) return { version: null, build: '' };
+			if (!r.ok) return { version: null, info: null };
 			const doc = new DOMParser().parseFromString(await r.text(), 'text/html');
-			const el = doc.getElementById('fw-installed');
-			return {
-				version: el ? el.textContent.trim() : null,
-				build: installedBuild(el),
-			};
+			const info = readInstalled(doc.getElementById('fw-installed'));
+			return { version: info ? info.version : null, info };
 		} catch (err) {
-			return { version: null, build: '' };
+			return { version: null, info: null };
 		} finally {
 			clearTimeout(to);
 		}
@@ -863,7 +873,7 @@
 		status('warning', 'Camera is back — checking the installed version…');
 		// It answers / as soon as majestic is up, which can be before the CGI is
 		// ready, so give the version a few tries before settling for "unknown".
-		let now = null, buildNow = '';
+		let now = null, after = null;
 		for (let i = 0; i < 5 && now === null; i++) {
 			if (i) await new Promise(r => setTimeout(r, 2000));
 			const res = await installedNow();
@@ -880,7 +890,16 @@
 				return;
 			}
 			now = res.version;
-			buildNow = res.build || '';
+			after = res.info || null;
+		}
+		// sysupgrade reported an abort after flashing began: never replace that
+		// failure with "Updated" or navigate away from the transcript.
+		if (aborted) {
+			status('danger', now
+				? 'The upgrade aborted after flashing began — the camera rebooted on ' + now + '. Check the log above.'
+				: 'The upgrade aborted after flashing began — check the log above.');
+			resumeHeartbeat();
+			return;
 		}
 		// Attached to an upgrade this page did not start: we never saw whether it
 		// was an update, a reinstall or a reset, so we cannot call the version it
@@ -891,23 +910,59 @@
 			setTimeout(() => location.href = 'dashboard.cgi', 1500);
 			return;
 		}
-		const unchanged = buildBefore ? (buildNow === buildBefore)
-			: (installedBefore && now === installedBefore);
-		if (now && unchanged && !forced) {
-			if (noop) {
-				// sysupgrade said so itself: the image offered was the one already
-				// installed, so it wrote nothing. Nothing failed — so lead with the
-				// good news. "Already running X — nothing to update" put the negative
-				// first and read as a refusal to somebody who had just asked for an
-				// upgrade (issue #120).
-				status('success', 'Already up to date — running ' + now + '.');
-				setTimeout(() => location.href = 'dashboard.cgi', 1500);
+		if (now && after && !forced) {
+			const b = installedBefore;
+			const kState = (b.kernel && after.kernel)
+				? (after.kernel !== b.kernel ? 'changed' : 'same')
+				: 'unknown';
+			let rState = 'unknown';
+			if ((b.version && after.version !== b.version) ||
+				(b.build && after.build && after.build !== b.build)) {
+				rState = 'changed';
+			} else if (b.stamp && after.stamp) {
+				rState = after.stamp !== b.stamp ? 'changed' : 'same';
+			} else if (!b.build && !b.stamp && b.version && after.version === b.version) {
+				rState = 'same';
+			}
+			const states = [];
+			if (wantKernel && (b.kernel || !wantRootfs)) states.push(kState);
+			if (wantRootfs) states.push(rState);
+			const anyChanged = states.some(s => s === 'changed');
+			const anySame = states.some(s => s === 'same');
+			if (states.length && states.every(s => s === 'same')) {
+				if (noop) {
+					// sysupgrade said so itself: the image offered was the one already
+					// installed, so it wrote nothing. Nothing failed — so lead with the
+					// good news. "Already running X — nothing to update" put the negative
+					// first and read as a refusal to somebody who had just asked for an
+					// upgrade (issue #120).
+					status('success', 'Already up to date — running ' + now + '.');
+					setTimeout(() => location.href = 'dashboard.cgi', 1500);
+					return;
+				}
+				status('danger', 'The camera rebooted but is still running ' + now +
+					' — the update did not apply. Check the log above and try again.');
+				resumeHeartbeat();
 				return;
 			}
-			status('danger', 'The camera rebooted but is still running ' + now +
-				' — the update did not apply. Check the log above and try again.');
-			resumeHeartbeat();
-			return;
+			if (anyChanged && anySame) {
+				const what = kState === 'changed' ? 'the kernel' : 'the root filesystem';
+				status('warning', 'The camera rebooted on ' + now + ', but only ' + what +
+					' changed — check the log above.');
+				resumeHeartbeat();
+				return;
+			}
+			if (states.length && !anyChanged) {
+				if (noop) {
+					status('success', 'Already up to date — running ' + now + '.');
+					setTimeout(() => location.href = 'dashboard.cgi', 1500);
+					return;
+				}
+				status('warning', 'Camera is back on ' + now +
+					', but the build could not be verified — check the log above.');
+				resumeHeartbeat();
+				return;
+			}
 		}
 		status('success', now ? 'Updated — now running ' + now + '.' : 'Camera is back online.');
 		setTimeout(() => location.href = 'dashboard.cgi', 1500);

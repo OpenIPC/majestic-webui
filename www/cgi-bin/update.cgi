@@ -524,19 +524,15 @@
 					<div class="card h-100"><div class="card-body">
 						<% card_head "This camera" %>
 						<dl class="small list mb-0">
-							<%# id and data-build are a contract with update.js: after the camera
-							    reboots it re-fetches this page and compares data-build to decide
-							    whether the upgrade actually applied (issue #120). OPENIPC_VERSION
-							    is date-only (YY.MM.DD), so two same-day nightlies share the text;
-							    GITHUB_VERSION, TIME_STAMP and uname -v distinguish same-day builds,
-							    same-commit rebuilds and kernel-only flashes while staying identical
-							    across a failed-flash reboot. %>
+							<%# id and data-build/data-stamp/data-kernel are a contract with
+							    update.js: after the camera reboots it re-fetches this page and
+							    compares rootfs (GITHUB_VERSION + TIME_STAMP) and kernel (uname -v)
+							    separately against the partitions requested (issue #120). %>
 							<%
 								fw_stamp=$(sed -n 's/^TIME_STAMP="\?\([^"]*\)"\?$/\1/p' /etc/os-release 2>/dev/null | head -1)
 								fw_kern=$(uname -v 2>/dev/null)
-								fw_ident="${fw_version}-${fw_variant}|${fw_build}|${fw_stamp}|${fw_kern}"
 							%>
-							<dt>Installed</dt><dd id="fw-installed" data-build="<% esc "$fw_ident" %>"><% esc "${fw_version}-${fw_variant}" %></dd>
+							<dt>Installed</dt><dd id="fw-installed" data-build="<% attr_escape --literal "$fw_build" %>" data-stamp="<% attr_escape --literal "$fw_stamp" %>" data-kernel="<% attr_escape --literal "$fw_kern" %>"><% esc "${fw_version}-${fw_variant}" %></dd>
 							<% if [ -n "$inst_date" ]; then %>
 								<dt>Built</dt><dd><% esc "$inst_date" %></dd>
 							<% fi %>
