@@ -78,7 +78,7 @@ function makeEl(id) {
 function start(opts) {
 	opts = opts || {};
 	const els = {};
-	for (const id of ['fw-output', 'fw-installed', 'fw-status', 'fw-controls',
+	for (const id of ['fw-output', 'fw-copy-log', 'fw-installed', 'fw-status', 'fw-controls',
 		'fw-progress', 'fw-progress-hl', 'fw-steps', 'fw-meter', 'fw-meter-what',
 		'fw-meter-pct', 'fw-bar', 'fw-inflight', 'fw-head', 'fw-install-github',
 		'fw-install-upload', 'fw_kernel', 'fw_rootfs', 'fw_reset', 'fw_force']) {
@@ -101,18 +101,31 @@ function start(opts) {
 		mjVersion: '', socVendor: 'hisilicon',
 	};
 
-	const env = { notes: [], pings: 0, heartbeatResumed: 0 };
+	const env = { notes: [], pings: 0, heartbeatResumed: 0, selected: null, copied: null, execCalls: 0 };
 	let ws = null;
 	function WebSocket() { ws = this; this.sent = []; }
 	WebSocket.prototype.send = function (m) { this.sent.push(m); };
 
+	const sel = {
+		_range: null,
+		get rangeCount() { return this._range ? 1 : 0; },
+		getRangeAt() { return this._range; },
+		toString() { return this._range && this._range.node ? this._range.node.textContent : ''; },
+		removeAllRanges() { this._range = null; env.selected = null; },
+		addRange(r) { this._range = r; env.selected = r.node; },
+	};
+	env.sel = sel;
 	const ctx = {
 		console, JSON, Object, Set, Date, Math, isNaN, isFinite, String, Number,
 		Array, Promise, RegExp, Error, TextDecoder, TextEncoder, Uint8Array,
 		AbortController,
 		setTimeout: () => 0, clearTimeout: () => {},
 		setInterval: () => 0, clearInterval: () => {},
-		window: {},
+		window: {
+			isSecureContext: !!opts.secure,
+			getSelection: () => sel,
+		},
+		navigator: opts.clipboard ? { clipboard: opts.clipboard } : undefined,
 		performance: { now: () => 0 },
 		location: { protocol: 'http:', host: 'cam', reload() {} },
 		WebSocket: WebSocket,
@@ -122,6 +135,15 @@ function start(opts) {
 			addEventListener() {},
 			getElementById(id) { return els[id] || null; },
 			createElement() { return makeEl('made'); },
+			createRange() {
+				const r = { node: null, selectNodeContents(n) { r.node = n; } };
+				return r;
+			},
+			execCommand(cmd) {
+				env.execCalls++;
+				if (cmd !== 'copy') return false;
+				return opts.execOk !== undefined ? opts.execOk : true;
+			},
 		},
 		$: (sel) => {
 			const id = String(sel).replace(/^#/, '');
@@ -367,4 +389,86 @@ group('the ending that already worked still works');
 	check('and no note under it', r.env.notes.length === 0, JSON.stringify(r.env.notes));
 }
 
-done();
+group('copy-log button selects the log and copies it');
+
+{
+	const r = start({ execOk: true });
+	r.els['fw-output'].textContent = 'Kernel updated\nRootFS updated\n';
+	r.els['fw-copy-log']._on.click[0]();
+	check('plain HTTP selects the whole log element',
+		r.env.selected === r.els['fw-output']);
+	check('and copies it via execCommand without replacing the selection',
+		r.env.execCalls === 1 && r.els['fw-copy-log'].classList.contains('is-copied'),
+		'execCalls=' + r.env.execCalls);
+}
+
+{
+	const r = start({ execOk: false });
+	r.els['fw-output'].textContent = 'Kernel updated\n';
+	r.els['fw-copy-log']._on.click[0]();
+	check('when copy is refused, the whole log stays selected for manual copy',
+		r.env.selected === r.els['fw-output'] &&
+		!r.els['fw-copy-log'].classList.contains('is-copied') &&
+		/Ctrl\+C \/ Cmd\+C/.test(r.els['fw-copy-log'].title),
+		r.els['fw-copy-log'].title);
+}
+
+{
+	const r = start({ execOk: true });
+	r.els['fw-output'].textContent = '';
+	r.els['fw-copy-log']._on.click[0]();
+	check('an empty log does nothing',
+		r.env.selected === null && r.env.execCalls === 0);
+}
+
+(async () => {
+	let wrote = null;
+	const r1 = start({
+		secure: true,
+		clipboard: { writeText: (t) => { wrote = t; return Promise.resolve(); } },
+	});
+	r1.els['fw-output'].textContent = 'log line 1\nlog line 2\n';
+	r1.els['fw-copy-log']._on.click[0]();
+	await new Promise((res) => setImmediate(res));
+	check('secure context selects the log and writes it via navigator.clipboard',
+		r1.env.selected === r1.els['fw-output'] &&
+		wrote === 'log line 1\nlog line 2\n' &&
+		r1.els['fw-copy-log'].classList.contains('is-copied'));
+
+	const r2 = start({
+		secure: true,
+		execOk: true,
+		clipboard: { writeText: () => Promise.reject(new Error('denied')) },
+	});
+	r2.els['fw-output'].textContent = 'fallback log\n';
+	r2.els['fw-copy-log']._on.click[0]();
+	await new Promise((res) => setImmediate(res));
+	check('when clipboard.writeText rejects, falls back to execCommand on the selection',
+		r2.env.selected === r2.els['fw-output'] &&
+		r2.env.execCalls === 1 &&
+		r2.els['fw-copy-log'].classList.contains('is-copied'));
+
+	let rejectCopy = null;
+	const other = makeEl('other');
+	other.textContent = 'unrelated text';
+	const r3 = start({
+		secure: true,
+		execOk: true,
+		clipboard: { writeText: () => new Promise((_, rej) => { rejectCopy = rej; }) },
+	});
+	r3.els['fw-output'].textContent = 'log text\n';
+	r3.els['fw-copy-log']._on.click[0]();
+	// User moves selection elsewhere while writeText() is still pending.
+	r3.env.sel.removeAllRanges();
+	r3.env.sel.addRange({ node: other });
+	rejectCopy(new Error('denied'));
+	await new Promise((res) => setImmediate(res));
+	check('when selection moved before clipboard.writeText rejects, does not copy unrelated text',
+		r3.env.selected === other &&
+		r3.env.execCalls === 0 &&
+		!r3.els['fw-copy-log'].classList.contains('is-copied') &&
+		/click again/.test(r3.els['fw-copy-log'].title),
+		'execCalls=' + r3.env.execCalls + ' title=' + r3.els['fw-copy-log'].title);
+
+	done();
+})();

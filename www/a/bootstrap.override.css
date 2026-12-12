@@ -8836,6 +8836,51 @@ dialog.mj-modal::backdrop {
 	}
 }
 
+/* Copy-log icon tucked inside the top-right corner of the progress log. */
+.mj-fw-logwrap {
+	position: relative;
+}
+
+.mj-fw-logwrap > pre {
+	padding-right: 3rem !important;
+}
+
+.mj-fw-logcopy {
+	position: absolute;
+	top: 0.5rem;
+	right: 1.125rem;
+	z-index: 1;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.875rem;
+	height: 1.875rem;
+	padding: 0;
+	color: var(--bs-secondary-color);
+	background: var(--bs-body-bg);
+	border: 1px solid var(--bs-border-color);
+	border-radius: var(--bs-border-radius-sm);
+	opacity: 0.85;
+	cursor: pointer;
+	transition: opacity 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.mj-fw-logcopy:hover,
+.mj-fw-logcopy:focus-visible {
+	opacity: 1;
+	color: var(--bs-body-color);
+	border-color: var(--bs-secondary-color);
+}
+
+.mj-fw-logcopy .mj-ico-ok { display: none; }
+.mj-fw-logcopy.is-copied {
+	opacity: 1;
+	color: var(--bs-success-text-emphasis);
+	border-color: var(--bs-success-border-subtle);
+}
+.mj-fw-logcopy.is-copied .mj-ico-copy { display: none; }
+.mj-fw-logcopy.is-copied .mj-ico-ok { display: block; }
+
 /* The change list. Security first is fw-changes.js's ordering; the groups and
    their counts are this page's. */
 .mj-chg {
