@@ -524,10 +524,11 @@
 					<div class="card h-100"><div class="card-body">
 						<% card_head "This camera" %>
 						<dl class="small list mb-0">
-							<%# id is a contract with fw-update.js: after the camera reboots it
-							    re-fetches this page and compares the value to decide whether the
-							    upgrade actually applied (issue #120). %>
-							<dt>Installed</dt><dd id="fw-installed"><% esc "${fw_version}-${fw_variant}" %></dd>
+							<%# id and data-build/data-stamp/data-kernel are a contract with
+							    update.js: after the camera reboots it re-fetches this page and
+							    compares rootfs (GITHUB_VERSION + TIME_STAMP) and kernel (uname -v)
+							    separately against the partitions requested (issue #120). %>
+							<dt>Installed</dt><dd id="fw-installed" data-build="<% esc "$fw_build" %>" data-stamp="<% esc "$fw_stamp" %>" data-kernel="<% esc "$fw_kern" %>"><% esc "${fw_version}-${fw_variant}" %></dd>
 							<% if [ -n "$inst_date" ]; then %>
 								<dt>Built</dt><dd><% esc "$inst_date" %></dd>
 							<% fi %>
