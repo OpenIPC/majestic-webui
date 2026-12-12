@@ -1123,16 +1123,6 @@
           "default": 3600,
           "hint": "Registration lifetime in seconds; the client refreshes at expires − 60."
         },
-        "buttonPin": {
-          "type": "integer",
-          "title": "GPIO pin wired to the doorbell button"
-        },
-        "buttonActiveLow": {
-          "type": "boolean",
-          "title": "Button is active-low",
-          "default": true,
-          "hint": "For pull-up + normally-open wiring: a press pulls the GPIO low."
-        },
         "rtpPortHint": {
           "minimum": 1024,
           "maximum": 65535,
@@ -1641,6 +1631,22 @@
         }
       }
     },
+    "doorbell": {
+      "type": "object",
+      "properties": {
+        "buttonPin": {
+          "type": "integer",
+          "title": "GPIO pin wired to the doorbell button",
+          "hint": "Each press and release goes to ONVIF subscribers as tns1:Device/Trigger/DigitalInput, and a press dials sip.callTarget when SIP is on."
+        },
+        "buttonActiveLow": {
+          "type": "boolean",
+          "title": "Button is active-low",
+          "default": true,
+          "hint": "For pull-up + normally-open wiring: a press pulls the GPIO low."
+        }
+      }
+    },
     "motionDetect": {
       "type": "object",
       "properties": {
@@ -2010,7 +2016,8 @@
       "id": "events",
       "label": "Events",
       "sections": [
-        "motionDetect"
+        "motionDetect",
+        "doorbell"
       ]
     },
     {

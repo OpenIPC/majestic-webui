@@ -9,6 +9,7 @@ mj_faceDetect=Face detection
 mj_objectDetect=Object detection
 mj_lpr=Licence plates
 mj_audioDetect=Audio detection
+mj_doorbell=Doorbell
 mj_netip=NETIP
 mj_nightMode=Day / Night
 mj_onvif=ONVIF
