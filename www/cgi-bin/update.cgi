@@ -528,7 +528,7 @@
 							    update.js: after the camera reboots it re-fetches this page and
 							    compares rootfs (GITHUB_VERSION + TIME_STAMP) and kernel (uname -v)
 							    separately against the partitions requested (issue #120). %>
-							<dt>Installed</dt><dd id="fw-installed" data-build="<% esc "$fw_build" %>" data-stamp="<% esc "$fw_stamp" %>" data-kernel="<% esc "$fw_kern" %>"><% esc "${fw_version}-${fw_variant}" %></dd>
+							<dt>Installed</dt><dd id="fw-installed" data-build="<% attr_escape "$fw_build" %>" data-stamp="<% attr_escape "$fw_stamp" %>" data-kernel="<% attr_escape "$fw_kern" %>"><% esc "${fw_version}-${fw_variant}" %></dd>
 							<% if [ -n "$inst_date" ]; then %>
 								<dt>Built</dt><dd><% esc "$inst_date" %></dd>
 							<% fi %>
