@@ -107,9 +107,14 @@ function start(opts) {
 	WebSocket.prototype.send = function (m) { this.sent.push(m); };
 
 	const sel = {
-		removeAllRanges() { env.selected = null; },
-		addRange(r) { env.selected = r.node; },
+		_range: null,
+		get rangeCount() { return this._range ? 1 : 0; },
+		getRangeAt() { return this._range; },
+		toString() { return this._range && this._range.node ? this._range.node.textContent : ''; },
+		removeAllRanges() { this._range = null; env.selected = null; },
+		addRange(r) { this._range = r; env.selected = r.node; },
 	};
+	env.sel = sel;
 	const ctx = {
 		console, JSON, Object, Set, Date, Math, isNaN, isFinite, String, Number,
 		Array, Promise, RegExp, Error, TextDecoder, TextEncoder, Uint8Array,
@@ -401,10 +406,10 @@ group('copy-log button selects the log and copies it');
 	const r = start({ execOk: false });
 	r.els['fw-output'].textContent = 'Kernel updated\n';
 	r.els['fw-copy-log']._on.click[0]();
-	check('when copy is refused, the whole log stays selected for manual Ctrl+C',
+	check('when copy is refused, the whole log stays selected for manual copy',
 		r.env.selected === r.els['fw-output'] &&
 		!r.els['fw-copy-log'].classList.contains('is-copied') &&
-		/Selected/.test(r.els['fw-copy-log'].title),
+		/Ctrl\+C \/ Cmd\+C/.test(r.els['fw-copy-log'].title),
 		r.els['fw-copy-log'].title);
 }
 
@@ -442,6 +447,28 @@ group('copy-log button selects the log and copies it');
 		r2.env.selected === r2.els['fw-output'] &&
 		r2.env.execCalls === 1 &&
 		r2.els['fw-copy-log'].classList.contains('is-copied'));
+
+	let rejectCopy = null;
+	const other = makeEl('other');
+	other.textContent = 'unrelated text';
+	const r3 = start({
+		secure: true,
+		execOk: true,
+		clipboard: { writeText: () => new Promise((_, rej) => { rejectCopy = rej; }) },
+	});
+	r3.els['fw-output'].textContent = 'log text\n';
+	r3.els['fw-copy-log']._on.click[0]();
+	// User moves selection elsewhere while writeText() is still pending.
+	r3.env.sel.removeAllRanges();
+	r3.env.sel.addRange({ node: other });
+	rejectCopy(new Error('denied'));
+	await new Promise((res) => setImmediate(res));
+	check('when selection moved before clipboard.writeText rejects, does not copy unrelated text',
+		r3.env.selected === other &&
+		r3.env.execCalls === 0 &&
+		!r3.els['fw-copy-log'].classList.contains('is-copied') &&
+		/click again/.test(r3.els['fw-copy-log'].title),
+		'execCalls=' + r3.env.execCalls + ' title=' + r3.els['fw-copy-log'].title);
 
 	done();
 })();

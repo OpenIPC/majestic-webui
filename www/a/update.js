@@ -1355,20 +1355,21 @@
 		const out = $('#fw-output');
 		const text = out ? out.textContent || '' : '';
 		if (!text) return;
+		let logRange = null;
 		if (typeof window.getSelection === 'function' && typeof document.createRange === 'function') {
-			const range = document.createRange();
-			range.selectNodeContents(out);
+			logRange = document.createRange();
+			logRange.selectNodeContents(out);
 			const sel = window.getSelection();
 			if (sel) {
 				sel.removeAllRanges();
-				sel.addRange(range);
+				sel.addRange(logRange);
 			}
 		}
-		const flash = copied => {
+		const flash = (copied, msg) => {
 			clearTimeout(copyLogTimer);
 			if (copied) copyLogBtn.classList.add('is-copied');
 			else copyLogBtn.classList.remove('is-copied');
-			const label = copied ? 'Copied' : 'Selected — press Ctrl+C to copy';
+			const label = msg || (copied ? 'Copied' : 'Log selected — press Ctrl+C / Cmd+C to copy');
 			copyLogBtn.title = label;
 			copyLogBtn.setAttribute('aria-label', label);
 			copyLogTimer = setTimeout(() => {
@@ -1377,16 +1378,30 @@
 				copyLogBtn.setAttribute('aria-label', 'Copy log');
 			}, 1500);
 		};
-		const tryExec = () => {
+		const selectionOnLog = () => {
+			if (!logRange || typeof window.getSelection !== 'function') return false;
+			const sel = window.getSelection();
+			if (!sel || !sel.rangeCount) return false;
+			const cur = typeof sel.getRangeAt === 'function' ? sel.getRangeAt(0) : null;
+			if (cur === logRange) return true;
+			return !!(cur && cur.commonAncestorContainer === out &&
+				typeof sel.toString === 'function' &&
+				String(sel.toString()).trim() === text.trim());
+		};
+		const tryExec = (asyncFallback) => {
+			if (asyncFallback && !selectionOnLog()) {
+				flash(false, 'Copy failed — click again to copy log');
+				return;
+			}
 			let ok = false;
 			try { ok = typeof document.execCommand === 'function' && !!document.execCommand('copy'); } catch (e) {}
 			flash(ok);
 		};
 		if (typeof navigator !== 'undefined' && navigator.clipboard &&
 			typeof navigator.clipboard.writeText === 'function' && window.isSecureContext) {
-			navigator.clipboard.writeText(text).then(() => flash(true), tryExec);
+			navigator.clipboard.writeText(text).then(() => flash(true), () => tryExec(true));
 		} else {
-			tryExec();
+			tryExec(false);
 		}
 	});
 
