@@ -253,13 +253,18 @@ locally.
   banner could read it, and invalidated on the Dashboard — the one page on which
   nobody wires anything (#367).
 - **Always escape device- or user-derived output.** `p/common.cgi` has four
-  sanitisers and which one you want depends on where the value lands: `ex "cmd"`
-  renders a command and its output as a block, `pre "text"` renders a block of
-  text, `esc "text"` returns escaped text to drop inside existing markup, and
-  `attr_escape "text"` does the same for a quoted attribute value. All four
+  sanitisers and which one you want depends on where the value lands and whose
+  text it is: `ex "cmd"` renders a command and its output as a block,
+  `pre "text"` renders a block of text, and `esc "text"` returns escaped text to
+  drop inline — inside existing markup **or inside a quoted attribute**. All four
   escape `& < > "`, but `ex` and `pre` emit block markup of their own, so they
-  are not substitutes for the inline two. Never `<%= $userInput %>` for anything
-  from `POST_`/`GET_`/the filesystem.
+  are not substitutes for the inline ones. `attr_escape "text"` is not the
+  attribute twin of `esc`: it puts numeric character references such as `&#10;`
+  back after escaping, so text the page writes itself (the confirm prompts) can
+  carry a line break. Text read off the device or sent by a user goes through
+  `esc` even when it lands in an attribute, because `attr_escape` would let it
+  choose an entity of its own. Never `<%= $userInput %>` for anything from
+  `POST_`/`GET_`/the filesystem.
 
 ### Pages and layout
 
