@@ -298,8 +298,9 @@ The switch is U-Boot `ptz_control` (#227): `gpio` (`gpio-motors`; pins in
 (the XiongMai near-Pelco UART protocol — same nine verbs and the same pad, its
 own framing and checksum), `visca` (a Sony VISCA zoom block's lens MCU on a
 UART, the XiongMai N51813L; a pan/tilt head beside it comes from majestic's
-`ptz.head`/`ptz.headPort`), `ms41908` and `gpiostep` (an SPI lens stepper and a
-GPIO pan/tilt head), all driven by majestic-af and served through the same
+`ptz.head`/`ptz.headPort`), `ms41908`, `gpiostep` and `kmotor` (an SPI lens
+stepper, a GPIO pan/tilt head, and a Xiongmai V200 pan/tilt head on its motor
+driver), all driven by majestic-af and served through the same
 pad, or `motor` (`/usr/bin/motor`; profile in
 `ptz_profile`, legacy `ptz` as fallback). **Unset means no PTZ**, exactly like
 `none`, so a legacy-configured camera must `fw_setenv ptz_control <method>` once.
@@ -309,7 +310,7 @@ directions, zoom and focus, each a fixed timed pulse — speaking
 `j/ptz.cgi?act=<verb>` against a **closed whitelist**, because the verb becomes a
 frame on a wire and must never pass through raw. `ptz_caps` narrows the pad to
 the axes the hardware has (`fw_setenv ptz_caps 'zoom focus'`; unset = all, or pan
-and tilt for `gpiostep`),
+and tilt for `gpiostep` and `kmotor`),
 sanitised in `update_caminfo`, honoured by `p/motor.cgi` and enforced again in
 `j/ptz.cgi` (`stop` always allowed; stepped backends zero the missing component).
 **Autofocus** is majestic's engine: with `.ptz.enabled` true and a focus

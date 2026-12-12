@@ -165,9 +165,10 @@ case "$ptz_control" in
 	# Panasonic MS41908M SPI stepper on the Hi3516A V100 boards, driven off the ISP
 	# by the majestic-af plugin -- no tty, but the same mj_ptz relationship, so the
 	# same action path serves it. gpiostep is a pan/tilt head of GPIO steppers
-	# that majestic-af drives through the gpiostep kernel module, likewise. This used to exec /usr/bin/btzoom(-xm), which
+	# that majestic-af drives through the gpiostep kernel module, likewise, and
+	# kmotor a Xiongmai V200 pan/tilt head on its motor driver (/dev/motor). This used to exec /usr/bin/btzoom(-xm), which
 	# opened the tty the camera was already driving for autofocus and raced it.
-	pelco-d|pelco-xm|ms41908|gpiostep|visca|motorsd|anjoy)
+	pelco-d|pelco-xm|ms41908|gpiostep|kmotor|visca|motorsd|anjoy)
 		ptz_line=$(mj_ptz 2>/dev/null)
 		case $? in
 			0) pelco_ok=1 ;;
@@ -205,10 +206,10 @@ for cap in $(fw_printenv -n ptz_caps 2>/dev/null); do
 	esac
 done
 # The same defaults update_caminfo applies: what majestic lists for a lens it
-# drives, else pan and tilt for a gpiostep head.
+# drives, else pan and tilt for a gpiostep or kmotor head.
 [ -z "$ptz_caps" ] && [ -n "$ptz_line" ] && ptz_caps=" $(mj_ptz_axes "$ptz_line")"
 [ -z "${ptz_caps# }" ] && ptz_caps=""
-[ -z "$ptz_caps" ] && [ "$ptz_control" = gpiostep ] && ptz_caps=" pan tilt"
+case "$ptz_control" in gpiostep|kmotor) [ -n "$ptz_caps" ] || ptz_caps=" pan tilt" ;; esac
 
 has_cap() {
 	[ -z "$ptz_caps" ] && return 0
