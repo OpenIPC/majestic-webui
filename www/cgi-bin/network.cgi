@@ -26,12 +26,15 @@ wlanap_mode=""
 wlanap_ssid=""
 wlanap_pass=""
 wlanap_ip=""
+env_netmode=""
+env_diag=""
 while IFS="=" read -r _k _v; do
 	case "$_k" in
 		wlanssid) network_wlan_ssid=$_v ;;
 		wlanpass) network_wlan_password=$_v ;;
 		wlandev) network_adapter=$_v ;;
 		netaddr_fallback) network_fallback=$_v ;;
+		netmode) env_netmode=$_v ;;
 		modem) modem_power=$_v ;;
 		modem_apn) modem_apn=$_v ;;
 		wlanap) wlanap_mode=$_v ;;
@@ -39,9 +42,19 @@ while IFS="=" read -r _k _v; do
 		wlanappass) wlanap_pass=$_v ;;
 		wlanapip) wlanap_ip=$_v ;;
 	esac
+	case "$_k" in
+		wlanpass) env_diag="${env_diag}wlanpass=<hidden>
+" ;;
+		wlanappass) env_diag="${env_diag}wlanappass=<hidden>
+" ;;
+		*wlan*|*netaddr*) env_diag="${env_diag}${_k}=${_v}
+" ;;
+	esac
 done <<EOF
 $(fw_printenv 2>/dev/null)
 EOF
+env_wlanssid=$network_wlan_ssid
+network_wlan_password_env=$network_wlan_password
 
 # The adapters THIS firmware can actually bring up.
 #
@@ -69,6 +82,16 @@ EOF
 adapter_cache=""
 adapter_scan() {
 	[ -n "$adapter_cache" ] && return
+	local cache_file="/tmp/webui/adapters.cache"
+	if [ -f "$cache_file" ] && [ ! /etc/os-release -nt "$cache_file" ] &&
+		[ ! /var/www/cgi-bin/network.cgi -nt "$cache_file" ]; then
+		adapter_cache=$(cat "$cache_file" 2>/dev/null)
+		if [ -n "$adapter_cache" ]; then
+			adapter_cache="${adapter_cache}
+"
+			return
+		fi
+	fi
 	local have=" $(find /lib/modules -name '*.ko' 2>/dev/null |
 		sed 's|.*/||; s|\.ko$||' | tr '\n' ' ') "
 	local bus f id pad tok ms m ok driver
@@ -123,6 +146,10 @@ EOF
 	done
 	# A scan that finds nothing must not re-run on every later call.
 	[ -n "$adapter_cache" ] || adapter_cache="$TAB$TAB$TAB"
+	if [ -d /tmp/webui ] && [ -w /tmp/webui ]; then
+		printf '%s' "$adapter_cache" > "$cache_file.$$" 2>/dev/null &&
+			mv -f "$cache_file.$$" "$cache_file" 2>/dev/null || rm -f "$cache_file.$$" 2>/dev/null
+	fi
 }
 
 # bus, driver, id, pad -- for one bus.
@@ -179,8 +206,7 @@ adapter_is_modem() {
 # the cable preferred -- unless `netmode wifi` asks for the older Wi-Fi-only
 # layout, where eth0 sits on the fixed fallback address. Older firmware parks
 # eth0 on that fixed address as soon as there is a wireless adapter.
-env_wlanssid=$(fw_printenv -n wlanssid 2>/dev/null)
-env_netmode=$(fw_printenv -n netmode 2>/dev/null)
+# env_wlanssid and env_netmode were read in the single fw_printenv pass above.
 fw_s40_has() {
 	grep -qF "$1" /etc/init.d/S40network 2>/dev/null
 }
@@ -322,8 +348,16 @@ done
 # so a static address that had just been saved came back as the DHCP lease
 # still in use, and the only place the save was visible was the file dumped
 # under Diagnostics (OpenIPC/majestic#311).
+_ip4_routes=""
+_ip4_routes_loaded=""
+_resolv_ns=""
+_resolv_loaded=""
+_wpa_parsed=""
+_wpa_now_ssid=""
+_wpa_now_psk=""
 net_read() {
 	local f="/etc/network/interfaces.d/$1"
+	local k a b c d line tok gw dev prev
 	# While netapply holds a change open the file keeps the previous stanza
 	# -- the one the camera comes back on if it restarts -- and the stanza
 	# being tried is beside it.
@@ -332,14 +366,24 @@ net_read() {
 	# This interface's own hardware address. sysinfo's network_macaddr is the
 	# DEFAULT ROUTE's, which is a different interface as soon as there are two
 	# -- the eth0 tab was printing wlan0's address under eth0's name.
-	now_macaddr=$(cat "/sys/class/net/$1/address" 2>/dev/null)
-	cfg_mode=$(awk '$1 == "iface" { print $4; exit }' "$f" 2>/dev/null)
-	cfg_address=$(awk '$1 == "address" { print $2; exit }' "$f" 2>/dev/null)
-	cfg_netmask=$(awk '$1 == "netmask" { print $2; exit }' "$f" 2>/dev/null)
-	cfg_gateway=$(awk '$1 == "gateway" { print $2; exit }' "$f" 2>/dev/null)
-	# The resolver is a pre-up line that writes /tmp/resolv.conf. That
-	# spelling is setnetwork's, and this is its only reader.
-	cfg_nameserver=$(awk '$1 == "pre-up" && $2 == "echo" && $3 == "nameserver" { print $4; exit }' "$f" 2>/dev/null)
+	now_macaddr=""
+	[ -r "/sys/class/net/$1/address" ] && read -r now_macaddr < "/sys/class/net/$1/address" 2>/dev/null
+	cfg_mode=""; cfg_address=""; cfg_netmask=""; cfg_gateway=""; cfg_nameserver=""
+	if [ -r "$f" ]; then
+		while read -r k a b c d || [ -n "$k" ]; do
+			case "$k" in
+				iface) [ -z "$cfg_mode" ] && cfg_mode=$c ;;
+				address) [ -z "$cfg_address" ] && cfg_address=$a ;;
+				netmask) [ -z "$cfg_netmask" ] && cfg_netmask=$a ;;
+				gateway) [ -z "$cfg_gateway" ] && cfg_gateway=$a ;;
+				pre-up)
+					if [ -z "$cfg_nameserver" ] && [ "$a" = "echo" ] && [ "$b" = "nameserver" ]; then
+						cfg_nameserver=$c
+					fi
+					;;
+			esac
+		done < "$f"
+	fi
 
 	# Empty here is an absence, not a failed reading: the tools are busybox's
 	# own, and an interface with no address, no route or no resolver is a
@@ -347,26 +391,52 @@ net_read() {
 	local inet=$(ifconfig "$1" 2>/dev/null | sed -n 's/.*inet addr:\([^ ]*\).*Mask:\([^ ]*\).*/\1 \2/p')
 	now_address=${inet% *}
 	now_netmask=${inet#* }
-	now_gateway=$(ip -4 route 2>/dev/null | awk -v i="$1" '
-		$1 == "default" {
-			gw = ""; dev = ""
-			for (n = 2; n <= NF; n++) {
-				if ($n == "via") gw = $(n + 1)
-				if ($n == "dev") dev = $(n + 1)
-			}
-			if (dev == i && gw != "") { print gw; exit }
-		}')
+	if [ -z "$_ip4_routes_loaded" ]; then
+		_ip4_routes=$(ip -4 route 2>/dev/null)
+		_ip4_routes_loaded=1
+	fi
+	now_gateway=""
+	while read -r line || [ -n "$line" ]; do
+		case "$line" in
+			default\ *)
+				gw=""; dev=""; prev=""
+				for tok in $line; do
+					[ "$prev" = "via" ] && gw=$tok
+					[ "$prev" = "dev" ] && dev=$tok
+					prev=$tok
+				done
+				if [ "$dev" = "$1" ] && [ -n "$gw" ]; then
+					now_gateway=$gw
+					break
+				fi
+				;;
+		esac
+	done <<EOF
+$_ip4_routes
+EOF
 	# /etc/resolv.conf is the camera's, not this interface's. Reported beside
 	# three empty boxes on an interface that is not up, it read as a resolver
 	# eth0 had been given -- so it is shown only where there is a connection
 	# for it to belong to.
+	if [ -z "$_resolv_loaded" ]; then
+		_resolv_loaded=1
+		if [ -r /etc/resolv.conf ]; then
+			while read -r k a b || [ -n "$k" ]; do
+				if [ "$k" = "nameserver" ]; then
+					_resolv_ns=$a
+					break
+				fi
+			done < /etc/resolv.conf
+		fi
+	fi
 	now_nameserver=""
-	[ -n "$now_address" ] && now_nameserver=$(awk '$1 == "nameserver" { print $2; exit }' /etc/resolv.conf 2>/dev/null)
+	[ -n "$now_address" ] && now_nameserver=$_resolv_ns
 	# A live udhcpc for the interface is what being on DHCP means; ifup
 	# leaves its pid where ifdown will look for it. An address with no
 	# udhcpc behind it is static. No address at all is neither, and the card
 	# says so rather than picking one.
-	local pid=$(cat "/var/run/udhcpc.$1.pid" 2>/dev/null)
+	local pid=""
+	[ -r "/var/run/udhcpc.$1.pid" ] && read -r pid < "/var/run/udhcpc.$1.pid" 2>/dev/null
 	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
 		now_mode=dhcp
 	elif [ -n "$now_address" ]; then
@@ -380,9 +450,33 @@ net_read() {
 	# Whether a cable or an access point is there. Only "0" is a reading: the
 	# file cannot be read on an interface that is administratively down, and
 	# that silence is not the same as a link that is known to be dark.
-	now_carrier=$(cat "/sys/class/net/$1/carrier" 2>/dev/null)
-	now_ssid=$(sed -n 's/^[[:space:]]*ssid="\(.*\)"$/\1/p' /tmp/wpa_supplicant.conf 2>/dev/null | head -n1)
-	now_psk=$(sed -n 's/^[[:space:]]*psk=\([0-9a-f]*\)$/\1/p' /tmp/wpa_supplicant.conf 2>/dev/null | head -n1)
+	now_carrier=""
+	[ -r "/sys/class/net/$1/carrier" ] && read -r now_carrier < "/sys/class/net/$1/carrier" 2>/dev/null
+	if [ "$1" = "wlan0" ]; then
+		if [ -z "$_wpa_parsed" ]; then
+			_wpa_parsed=1
+			if [ -r /tmp/wpa_supplicant.conf ]; then
+				while read -r line || [ -n "$line" ]; do
+					case "$line" in
+						ssid=\"*\")
+							[ -z "$_wpa_now_ssid" ] && { _wpa_now_ssid=${line#ssid=\"}; _wpa_now_ssid=${_wpa_now_ssid%\"}; }
+							;;
+						psk=*)
+							if [ -z "$_wpa_now_psk" ]; then
+								tok=${line#psk=}
+								case "$tok" in *[!0-9a-f]*|"") ;; *) _wpa_now_psk=$tok ;; esac
+							fi
+							;;
+					esac
+				done < /tmp/wpa_supplicant.conf
+			fi
+		fi
+		now_ssid=$_wpa_now_ssid
+		now_psk=$_wpa_now_psk
+	else
+		now_ssid=""
+		now_psk=""
+	fi
 }
 
 # True while the file says something the kernel is not doing. Judged from the
@@ -432,11 +526,13 @@ net_pending() {
 # announcing itself the moment you looked at the other. The loop leaves the
 # readings on the edited interface, which is what the rest of the page draws.
 any_pending=""
+_net_last_iface=""
 for i in $network_list; do
 	net_read "$i"
+	_net_last_iface=$i
 	net_pending "$i" && any_pending=1
 done
-net_read "$edit_iface"
+[ "$_net_last_iface" = "$edit_iface" ] || net_read "$edit_iface"
 
 # The browser arriving with the token -- at the new address, or over a
 # connection the change did not touch -- is the proof netapply waits for.
@@ -785,7 +881,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 					apply_now=1
 					if [ "$edit_iface" = "wlan0" ] &&
 						{ [ "$network_wlan_ssid" != "$env_wlanssid" ] ||
-						[ "$network_wlan_password" != "$(fw_printenv -n wlanpass 2>/dev/null)" ]; }; then
+						[ "$network_wlan_password" != "$network_wlan_password_env" ]; }; then
 						apply_now=""
 					fi
 				fi
@@ -1414,7 +1510,9 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 				<%# The passphrase is masked. This block exists to be copied into a
 		    support thread, and wlanpass in clear is the one line in it that
 		    must not travel. %>
-		<% [ -n "$network_adapter" ] && ex "fw_printenv | grep -e wlan -e netaddr | sed 's/^wlanpass=.*/wlanpass=<hidden>/; s/^wlanappass=.*/wlanappass=<hidden>/'" %>
+		<% if [ -n "$network_adapter" ]; then %>
+					<div class="ex"><h6># fw_printenv | grep -e wlan -e netaddr</h6><pre class="small"><% esc "$env_diag" %></pre></div>
+				<% fi %>
 				<% ex "ifconfig" %>
 			</div></div>
 		</div>

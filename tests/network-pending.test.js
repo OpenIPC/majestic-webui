@@ -104,5 +104,37 @@ if (fn) {
 		pending('wlan0', Object.assign({}, wifi, { network_wlan_password: 'changed' })) === 'yes');
 }
 
+group('net_read parses interfaces, routes, and wpa_supplicant without extra forks');
+{
+	const nr = lift(fs.readFileSync(PAGE, 'utf8'), 'net_read');
+	check('net_read is found in network.cgi', nr !== null);
+	if (nr) {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'net-read-'));
+		const ifFile = path.join(tmp, 'wlan0');
+		const wpaFile = path.join(tmp, 'wpa_supplicant.conf');
+		const resolvFile = path.join(tmp, 'resolv.conf');
+		fs.writeFileSync(ifFile,
+			'auto wlan0\niface wlan0 inet static\n\taddress 10.0.0.5\n\tnetmask 255.255.255.0\n\tgateway 10.0.0.1\n\tpre-up echo nameserver 1.1.1.1 > /tmp/resolv.conf');
+		fs.writeFileSync(wpaFile, 'network={\n\tssid="My Wi-Fi"\n\tpsk=0123456789abcdef\n}');
+		fs.writeFileSync(resolvFile, '# comment\nnameserver 9.9.9.9\nnameserver 8.8.8.8');
+		const patched = nr
+			.replaceAll('/etc/network/interfaces.d/$1', ifFile)
+			.replaceAll('/tmp/wpa_supplicant.conf', wpaFile)
+			.replaceAll('/etc/resolv.conf', resolvFile);
+		const script = `netapply_pending() { return 1; }
+ifconfig() { printf '          inet addr:10.0.0.5  Bcast:10.0.0.255  Mask:255.255.255.0\\n'; }
+ip() { printf 'default via 192.0.2.1 dev eth0\\ndefault via 10.0.0.1 dev wlan0 metric 10\\n'; }
+_ip4_routes=""; _ip4_routes_loaded=""; _resolv_ns=""; _resolv_loaded=""; _wpa_parsed=""; _wpa_now_ssid=""; _wpa_now_psk=""
+${patched}
+net_read wlan0
+printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$cfg_mode" "$cfg_address" "$cfg_netmask" "$cfg_gateway" "$cfg_nameserver" "$now_mode" "$now_address" "$now_gateway" "$now_nameserver" "$now_ssid" "$now_psk"`;
+		const r = spawnSync('busybox', ['sh', '-c', script], { encoding: 'utf8' });
+		const want = 'static|10.0.0.5|255.255.255.0|10.0.0.1|1.1.1.1|static|10.0.0.5|10.0.0.1|9.9.9.9|My Wi-Fi|0123456789abcdef';
+		check('net_read parses static iface (no trailing newline), route, resolv, and quoted wpa_supplicant',
+			r.status === 0 && r.stdout === want, `rc=${r.status} out=${JSON.stringify(r.stdout)} err=${JSON.stringify(r.stderr)}`);
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
+}
+
 fs.rmSync(BIN, { recursive: true, force: true });
 done();
