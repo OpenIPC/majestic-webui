@@ -161,12 +161,23 @@ field_password() {
 # that could close the attribute or open a tag is neutralised, so a prompt is
 # free to contain a quote without silently truncating the element it lives in.
 attr_escape() {
-	printf '%s' "$1" | sed \
-		-e 's/&/\&amp;/g' \
-		-e 's/</\&lt;/g' \
-		-e 's/>/\&gt;/g' \
-		-e 's/"/\&quot;/g' \
-		-e 's/&amp;#\([0-9][0-9]*\);/\&#\1;/g'
+	local s="$1"
+	case "$s" in
+		*['&<>"']*) ;;
+		*) printf '%s' "$s"; return ;;
+	esac
+	s=${s//&/&amp;}
+	s=${s//</&lt;}
+	s=${s//>/&gt;}
+	s=${s//\"/&quot;}
+	case "$s" in
+		*'&amp;#'*';'*)
+			printf '%s' "$s" | sed 's/&amp;#\([0-9][0-9]*\);/\&#\1;/g'
+			;;
+		*)
+			printf '%s' "$s"
+			;;
+	esac
 }
 
 # Escape a string for use as HTML text content.
