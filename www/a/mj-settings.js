@@ -11113,6 +11113,17 @@
 			const ok = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
 			const single = !!(p && p.single === true);
 			if (!p || !ok(p.irCutPin1) || (!single && !ok(p.irCutPin2))) return;
+			// As in use(): an inverted one-pin find is not staged without the
+			// field that says so.
+			if (single && p.irCutSingleInvert === true && !pinField('irCutSingleInvert')) {
+				const n0 = box.querySelector('#mj-ircut-status');
+				if (n0) {
+					n0.innerHTML = '<b>From the pin hunt:</b> pin ' + p.irCutPin1 +
+						' drives the filter, held LOW for night. This page has no ' +
+						'field for that polarity, so nothing was filled in.';
+				}
+				return;
+			}
 
 			const a = Object.assign({}, currentAssign());
 			a.irCutPin1 = p.irCutPin1;
@@ -11358,6 +11369,19 @@
 					// lets the filter test go on refusing to judge wiring the
 					// camera was never given.
 					use: (found, said) => {
+						// An inverted one-pin find needs the polarity field to
+						// mean what was measured. Without it, staging the pin
+						// alone would save a filter that moves the wrong way
+						// at dusk, so the find is said rather than staged.
+						if (found.single && found.irCutSingleInvert &&
+								!pinField('irCutSingleInvert')) {
+							if (said) {
+								said.innerHTML = 'Pin ' + found.irCutPin1 + ' drives ' +
+									'the filter, held LOW for night. This page has ' +
+									'no field for that polarity, so nothing was filled in.';
+							}
+							return;
+						}
 						const a = Object.assign({}, currentAssign());
 						a.irCutPin1 = found.irCutPin1;
 						a.irCutPin2 = found.irCutPin2;

@@ -621,6 +621,16 @@
 							return j;
 						});
 				},
+				// A pad the one-pad pass is done with, kept beside the pairs so
+				// Carry on resumes the holds where they stopped instead of
+				// finding no pairs left and nothing to hold.
+				heldDone: (p) => {
+					const pr = scanProgress() || { sig: sig, done: [] };
+					pr.range = range;
+					pr.held = pr.held || [];
+					if (pr.held.indexOf(p) < 0) pr.held.push(p);
+					scanRemember(pr);
+				},
 				look: () => window.MajesticIrcut.snapshot('/image.jpg'),
 				wait: (ms) => new Promise((r) => setTimeout(r, ms)),
 				stopped: () => stop || stopped || generation !== gen,
@@ -639,20 +649,42 @@
 					// disagree with the sentence above it.
 					pins.sweep(st.a, st.b);
 				},
-			}, todo).then((res) => {
+			}, todo, {
+				// The one-pad plan is the camera's, not the backlog's: a scan
+				// carried on after its pairs were done has none left to take
+				// pads from, and a pin with no partner is in no pair at all.
+				pads: S.pads(info, { part: part, only: range }),
+				held: (prog && prog.held) || [],
+			}).then((res) => {
 				pins.sweep(null, null);
 				// A sweep that ran to the end has nothing to carry on from.
 				if (res.done) scanRemember(null);
 				const found = res.pins;
 				if (!found) {
+					const h = res.holds || {};
+					// Said for what this run settled and no more. A stopped
+					// run proved nothing about the pins it did not reach; a
+					// refused hold is a pin never driven; an unclear one is a
+					// change seen but not confirmed (a dark frame, a picture
+					// that did not come back, a hold that did not repeat).
+					const left = [];
+					if (h.refused) left.push(h.refused + (h.refused > 1 ? ' pins' : ' pin') +
+						' the camera would not hold');
+					if (h.unclear) left.push(h.unclear + (h.unclear > 1 ? ' pins' : ' pin') +
+						' where the picture changed but could not be confirmed');
+					const head = res.stopped || !res.done
+						? '<b>Stopped.</b> The scan did not finish, so the pins it did ' +
+							'not reach are untested. Carrying on picks up where it stopped.'
+						: '<b>No wiring was confirmed.</b> No pair of pins, and no single ' +
+							'pin held on its own, moved the filter in a way that could be ' +
+							'confirmed. Either it is on pins this scan did not reach, or ' +
+							'there is not enough light to see it move. Try again in ' +
+							'daylight, or set the pins by hand.';
 					host.innerHTML = '<div class="mj-live-grp-head">' +
 						'<span class="mj-cap">Find the day/night filter</span>' +
 						'<span class="mj-live-rule"></span></div>' +
-						'<div class="alert alert-secondary py-2 px-3 mb-0 small">' +
-						'<b>Nothing moved the picture.</b> Neither a pair of pins nor a ' +
-						'single pin held on its own moved the filter. Either it is on ' +
-						'pins this scan did not reach, or there is not enough light to ' +
-						'see it move. Try again in daylight, or set the pins by hand.' +
+						'<div class="alert alert-secondary py-2 px-3 mb-0 small">' + head +
+						(left.length ? ' Not settled: ' + esc(left.join('; ')) + '.' : '') +
 						'</div>';
 					return;
 				}
@@ -781,6 +813,18 @@
 					if (link) link.click();
 					else location.href = 'camera.cgi?tab=nightMode';
 				});
+			}).catch((e) => {
+				// A request that did not come back. The run has stopped, so
+				// the highlighted pin and the Scanning card go with it; the
+				// in-flight pin stays recorded, because whether the camera
+				// acted on it is not known, and the next visit asks.
+				pins.sweep(null, null);
+				host.innerHTML = '<div class="mj-live-grp-head">' +
+					'<span class="mj-cap">Find the day/night filter</span>' +
+					'<span class="mj-live-rule"></span></div>' +
+					'<div class="alert alert-warning py-2 px-3 mb-0 small">' +
+					'<b>The scan stopped: the camera did not answer.</b> ' +
+					esc(String((e && e.message) || e)) + '</div>';
 			});
 		});
 	}

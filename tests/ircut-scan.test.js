@@ -28,7 +28,12 @@ const banks = (n, base) => {
 	return b;
 };
 const B10 = banks(10);
-const OPEN = { gmin: 1.0 }, CLOSED = { gmin: 0.03 };
+// n and lit as ircut-check's stats() gives them: a lit frame with pixels.
+const OPEN = { gmin: 1.0, n: 9000, lit: 0.9 }, CLOSED = { gmin: 0.03, n: 9000, lit: 0.9 };
+const DARK = { gmin: 0, n: 0, lit: 0 };
+const at = (g) => ({ gmin: g, n: 9000, lit: 0.9 });
+// A camera's answer to a hold that was done.
+const HELD = { done: true, ms: 2000, floated: true, found: [], partial: false };
 
 // A filter on pads `pa`/`pb`, brake-held or latching, driven through the same
 // io the real scan uses.
@@ -553,7 +558,7 @@ group('run: it finds the pair, and only the pair');
 					log.push('hold ' + p);
 					if (opts.refuse === p) return Promise.resolve({ hold: p, done: false });
 					if (p === pad) held = true;
-					return new Promise((r) => setTimeout(() => { held = false; r({ done: true }); }, 0));
+					return new Promise((r) => setTimeout(() => { held = false; r(HELD); }, 0));
 				},
 				look: () => Promise.resolve((held ? !opts.invert : restOpen) ? OPEN : CLOSED),
 				wait: () => Promise.resolve(),
@@ -611,7 +616,7 @@ group('run: it finds the pair, and only the pair');
 			hold: (p) => {
 				log.push('hold ' + p);
 				if (p === 20) open = true;
-				return new Promise((r) => setTimeout(() => r({ done: true }), 0));
+				return new Promise((r) => setTimeout(() => r(HELD), 0));
 			},
 			look: () => Promise.resolve(open ? OPEN : CLOSED),
 			wait: () => Promise.resolve(),
@@ -632,7 +637,7 @@ group('run: it finds the pair, and only the pair');
 			// Something else in the scene flickered on the first hold of 5.
 			hold: (p) => {
 				if (p === 5) { n++; held = n === 1; }
-				return new Promise((r) => setTimeout(() => { held = false; r({ done: true }); }, 0));
+				return new Promise((r) => setTimeout(() => { held = false; r(HELD); }, 0));
 			},
 			look: () => Promise.resolve(held ? OPEN : CLOSED),
 			wait: () => Promise.resolve(),
@@ -657,7 +662,7 @@ group('run: it finds the pair, and only the pair');
 		group('run: a bridge is still found as a pair, and nothing is held');
 		const c = camera(11, 10);
 		const held = [];
-		c.io.hold = (p) => { held.push(p); return Promise.resolve({ done: true }); };
+		c.io.hold = (p) => { held.push(p); return Promise.resolve(HELD); };
 		return scan.run(c.io, scan.pairs(B10), { settleMs: 0 }).then((r) => {
 			check('the pair', r.pins && !r.pins.single && r.pins.irCutPin2 === 10, JSON.stringify(r.pins));
 			check('no pad was held', held.length === 0, held.join(','));
@@ -673,7 +678,158 @@ group('run: it finds the pair, and only the pair');
 			check('nothing found, and the sweep is done', !r.pins && r.done === true, JSON.stringify(r));
 			check('singles() takes the pads in the order the pairs name them',
 				scan.singles([[11, 10], [10, 12], [3, 4]]).join(',') === '11,10,12,3,4');
-			done();
+			return review1();
 		});
+	}
+
+	// ---- review of the one-pad pass ------------------------------------
+
+	// A held-out filter that answers each look in turn from a script.
+	function scripted(frames, reply) {
+		const log = [];
+		let k = 0;
+		return {
+			log: log,
+			io: {
+				drive: () => Promise.resolve({ done: true }),
+				release: () => Promise.resolve({ done: true }),
+				hold: (p) => {
+					log.push('hold ' + p);
+					return new Promise((r) => setTimeout(() => r(reply || HELD), 0));
+				},
+				look: () => Promise.resolve(frames[Math.min(k++, frames.length - 1)]),
+				wait: () => Promise.resolve(),
+			},
+		};
+	}
+
+	function review1() {
+		group('review: a camera that answers ?hold= with its pad map has held nothing');
+		// What a camera without the hold answers: the pad map, no "done".
+		const c = scripted([CLOSED, OPEN, CLOSED, CLOSED, OPEN, CLOSED],
+			{ banks: [{ base: 0, n: 8 }], held: [] });
+		return scan.run(c.io, [], { settleMs: 0, pads: [1] }).then((r) => {
+			check('no find', !r.pins, JSON.stringify(r.pins));
+			check('and it is counted as a hold that did not happen',
+				r.holds && r.holds.refused === 1 && r.holds.held === 0, JSON.stringify(r.holds));
+			return review2();
+		});
+	}
+
+	function review2() {
+		group('review: a snapshot that came back after the hold ended is not "held"');
+		// The look is slow: the hold's answer (the release) is in before it.
+		const log = [];
+		let k = 0;
+		const frames = [CLOSED, OPEN, CLOSED];
+		const io = {
+			drive: () => Promise.resolve({ done: true }),
+			release: () => Promise.resolve({ done: true }),
+			hold: () => { log.push('hold'); return Promise.resolve(HELD); },
+			look: () => new Promise((r) => setTimeout(() => r(frames[Math.min(k++, 2)]), 5)),
+			wait: () => Promise.resolve(),
+		};
+		return scan.run(io, [], { settleMs: 0, pads: [3] }).then((r) => {
+			check('no find from a frame taken after the release', !r.pins, JSON.stringify(r.pins));
+			check('counted unclear', r.holds && r.holds.unclear === 1, JSON.stringify(r.holds));
+			return review3();
+		});
+	}
+
+	function review3() {
+		group('review: a pad that blacks the picture out is not an inverted filter');
+		// Bright and IR-coloured at rest, dark while held, back on release --
+		// twice. gmin falls 1.0 -> 0 each time, which looks like "closed".
+		const c = scripted([OPEN, DARK, OPEN, OPEN, DARK, OPEN]);
+		return scan.run(c.io, [], { settleMs: 0, pads: [4] }).then((r) => {
+			check('no find', !r.pins, JSON.stringify(r.pins));
+			check('the dark frame made it unclear', r.holds && r.holds.unclear === 1, JSON.stringify(r.holds));
+			return review4();
+		});
+	}
+
+	function review4() {
+		group('review: a change that mostly stays after the release is not a spring');
+		// 0.27 at rest, 0.53 held, 0.51 let go: past the threshold while
+		// held, under it after, and nearly all of it still there.
+		const c = scripted([at(0.27), at(0.53), at(0.51)]);
+		return scan.run(c.io, [], { settleMs: 0, pads: [5] }).then((r) => {
+			check('no find', !r.pins, JSON.stringify(r.pins));
+			check('and it was held once, not confirmed', c.log.length === 1, c.log.join(','));
+			return review5();
+		});
+	}
+
+	function review5() {
+		group('review: each hold is judged against the picture just before it');
+		// The scene brightened during the pairs: the pre-sweep frame says
+		// 0.03, the resting picture by the holds is 0.20. A spring on 6 takes
+		// it to 1.0 and back to 0.20 -- found, though 0.20 is no longer the
+		// first frame.
+		const c = scripted([CLOSED, at(0.20), OPEN, at(0.20), at(0.20), OPEN, at(0.20)]);
+		return scan.run(c.io, [], { settleMs: 0, pads: [6] }).then((r) => {
+			check('found on the resting picture it had', r.pins && r.pins.pad === 6, JSON.stringify(r.pins));
+			return review6();
+		});
+	}
+
+	function review6() {
+		group('review: Stop after a promising first hold sends no second one');
+		const c = spring(42);
+		let stop = false;
+		c.io.stopped = () => stop;
+		const hold = c.io.hold;
+		c.io.hold = (p) => { const r = hold(p); stop = true; return r; };
+		return scan.run(c.io, [], { settleMs: 0, pads: [42] }).then((r) => {
+			check('one hold, and the run reports itself stopped',
+				c.log.filter((l) => l === 'hold 42').length === 1 && r.stopped === true && !r.pins,
+				c.log.join(' | ') + ' ' + JSON.stringify(r));
+			return review7();
+		});
+	}
+
+	function review7() {
+		group('review: the one-pad plan is the camera\'s, not the pair backlog');
+		const info = { banks: [{ base: 40, n: 8 }], assigned: [], held: [] };
+		check('a range of one pin is one pad to hold, though it makes no pair',
+			scan.pairs(info, { only: { from: 42, to: 42 } }).length === 0 &&
+			scan.pads(info, { only: { from: 42, to: 42 } }).join(',') === '42');
+		const full = scan.pads(info, {});
+		check('every eligible pad is in it, in the pairs\' order first',
+			full.length === 8 && full.slice().sort((a, b) => a - b).join(',') ===
+				'40,41,42,43,44,45,46,47', full.join(','));
+		// Resumed with every pair done and 40, 41 held already.
+		const c = spring(42);
+		return scan.run(c.io, [], { settleMs: 0, pads: full, held: [40, 41] }).then((r) => {
+			check('carrying on holds what is left, not nothing',
+				r.pins && r.pins.pad === 42 && c.log.indexOf('hold 40') < 0 &&
+				c.log.indexOf('hold 41') < 0, c.log.join(' | '));
+			const marked = [];
+			const c2 = spring(99);
+			c2.io.heldDone = (p) => marked.push(p);
+			return scan.run(c2.io, [], { settleMs: 0, pads: [1, 2] }).then((r2) => {
+				check('a pad the pass is done with is handed back for the record',
+					marked.join(',') === '1,2' && r2.done === true, marked.join(','));
+				check('resume: every pair done with holds begun is "more", not finished',
+					scan.resumeVerdict({ banks: [{ base: 0, n: 8 }] },
+						{ sig: '0:8', done: ['1:2'], held: [3] }, 1).kind === 'more');
+				return review8();
+			});
+		});
+	}
+
+	function review8() {
+		group('review: a hold request that fails stops the run, and is not left unhandled');
+		const io = {
+			drive: () => Promise.resolve({ done: true }),
+			release: () => Promise.resolve({ done: true }),
+			hold: () => Promise.reject(new Error('HTTP 500')),
+			look: () => Promise.resolve(CLOSED),
+			wait: () => Promise.resolve(),
+		};
+		return scan.run(io, [], { settleMs: 0, pads: [1] }).then(
+			() => check('the run rejects', false),
+			(e) => check('the run rejects with the failure', /HTTP 500/.test(e.message), e.message))
+			.then(() => done());
 	}
 }
