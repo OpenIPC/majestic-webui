@@ -133,7 +133,7 @@ group('attr_escape escapes attribute characters in ash and restores numeric enti
 {
 	const src = read('www/cgi-bin/p/common.cgi');
 	const fn = shellFn(src, 'attr_escape', 'p/common.cgi');
-	const run = (v) => sh(fn + 'attr_escape "$V"', { V: v }).out;
+	const run = (v) => sh(fn + 'attr_escape "$V"', { V: v });
 	for (const [name, raw, want] of [
 		['empty string', '', ''],
 		['plain value takes fast path', 'OpenIPC_13bd', 'OpenIPC_13bd'],
@@ -141,7 +141,10 @@ group('attr_escape escapes attribute characters in ash and restores numeric enti
 		['numeric character references are restored', 'Line1&#10;Line2 &#8212; "ok"', 'Line1&#10;Line2 &#8212; &quot;ok&quot;'],
 		['non-numeric entities stay escaped', '&#abc; &amp;#10;', '&amp;#abc; &amp;amp;#10;'],
 		['backslashes and single quotes survive', "a\\b'c & &#10;", "a\\b'c &amp; &#10;"],
-	]) check(name, run(raw) === want, JSON.stringify(run(raw)));
+	]) {
+		const r = run(raw);
+		check(name, r.status === 0 && r.out === want, `rc=${r.status} out=${JSON.stringify(r.out)}`);
+	}
 }
 
 done();

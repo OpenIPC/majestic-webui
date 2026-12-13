@@ -171,7 +171,7 @@ attr_escape() {
 	s=${s//>/&gt;}
 	s=${s//\"/&quot;}
 	case "$s" in
-		*'&amp;#'*';'*)
+		*'&amp;#'[0-9]*';'*)
 			printf '%s' "$s" | sed 's/&amp;#\([0-9][0-9]*\);/\&#\1;/g'
 			;;
 		*)
@@ -193,10 +193,10 @@ attr_escape() {
 # break; for text read off the device that is exactly backwards, because it hands
 # the value a way to emit an entity of its own choosing.
 #
-# Substitution rather than a sed pipeline, unlike attr_escape and pre next door.
-# Those run once or twice per page; this one runs 56 times, and a fork and exec of
-# sed per endpoint URL is a poor trade on a camera. Ampersand goes first so the
-# entities the later rounds insert are not themselves re-escaped.
+# Substitution rather than a sed pipeline (same ash expansion attr_escape now
+# uses for the common path; unlike attr_escape, this never restores numeric
+# references). Ampersand goes first so the entities the later rounds insert
+# are not themselves re-escaped.
 #
 # printf rather than echo for the result, so nothing re-interprets a backslash and
 # no trailing newline lands in the middle of an inline element.
