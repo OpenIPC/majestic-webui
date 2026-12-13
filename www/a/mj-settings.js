@@ -9657,6 +9657,15 @@
 		return state.fields.filter((f) => f.dot === 'nightMode.' + key)[0];
 	}
 
+	// A one-pin filter's polarity, from the pin hunt's measurement, staged in
+	// the hidden field the polarity chip drives -- unsaved, like the pins.
+	function stageSingleInvert(on) {
+		const f = pinField('irCutSingleInvert');
+		if (!f) return;
+		f.setValue(on ? 'true' : 'false');
+		updateDirty();
+	}
+
 	// A two-state chip over one hidden boolean. It reads the field rather than
 	// keeping a copy, so a save, a refresh or a per-row reset moves it without
 	// anything having to remember to.
@@ -11102,17 +11111,39 @@
 			let p = null;
 			try { p = JSON.parse(raw); } catch (e) { return; }
 			const ok = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
-			if (!p || !ok(p.irCutPin1) || !ok(p.irCutPin2)) return;
+			const single = !!(p && p.single === true);
+			if (!p || !ok(p.irCutPin1) || (!single && !ok(p.irCutPin2))) return;
+			// As in use(): an inverted one-pin find is not staged without the
+			// field that says so.
+			if (single && p.irCutSingleInvert === true && !pinField('irCutSingleInvert')) {
+				const n0 = box.querySelector('#mj-ircut-status');
+				if (n0) {
+					n0.innerHTML = '<b>From the pin hunt:</b> pin ' + p.irCutPin1 +
+						' drives the filter, held LOW for night. This page has no ' +
+						'field for that polarity, so nothing was filled in.';
+				}
+				return;
+			}
 
 			const a = Object.assign({}, currentAssign());
 			a.irCutPin1 = p.irCutPin1;
-			a.irCutPin2 = p.irCutPin2;
+			if (single) {
+				delete a.irCutPin2;
+				stageSingleInvert(p.irCutSingleInvert === true);
+			} else {
+				a.irCutPin2 = p.irCutPin2;
+			}
 			pushAssign(a);
 			map.set(a);
 			paintRoles();
 
 			const note = box.querySelector('#mj-ircut-status');
-			if (note) {
+			if (note && single) {
+				note.innerHTML = '<b>From the pin hunt:</b> pin ' + p.irCutPin1 +
+					' is filled in below on the opening coil, the closing one is ' +
+					'cleared, and <b>nothing is saved yet</b>. Press Save to keep ' +
+					'it, then Test the filter.';
+			} else if (note) {
 				note.innerHTML = '<b>From the pin hunt:</b> pins ' +
 					p.irCutPin1 + ' and ' + p.irCutPin2 + ' are filled in ' +
 					'below and <b>nothing is saved yet</b>. Press Save to keep ' +
@@ -11338,13 +11369,38 @@
 					// lets the filter test go on refusing to judge wiring the
 					// camera was never given.
 					use: (found, said) => {
+						// An inverted one-pin find needs the polarity field to
+						// mean what was measured. Without it, staging the pin
+						// alone would save a filter that moves the wrong way
+						// at dusk, so the find is said rather than staged.
+						if (found.single && found.irCutSingleInvert &&
+								!pinField('irCutSingleInvert')) {
+							if (said) {
+								said.innerHTML = 'Pin ' + found.irCutPin1 + ' drives ' +
+									'the filter, held LOW for night. This page has ' +
+									'no field for that polarity, so nothing was filled in.';
+							}
+							return;
+						}
 						const a = Object.assign({}, currentAssign());
 						a.irCutPin1 = found.irCutPin1;
 						a.irCutPin2 = found.irCutPin2;
+						// One pin (majestic#468): the closing coil is cleared
+						// -- that is what puts majestic in single-pad mode --
+						// and the polarity is the measurement's.
+						if (found.single) {
+							delete a.irCutPin2;
+							stageSingleInvert(found.irCutSingleInvert);
+						}
 						pushAssign(a);
 						map.set(a);
 						paintRoles();
-						if (said) {
+						if (said && found.single) {
+							said.innerHTML = 'Pin ' + found.irCutPin1 + ' is filled in ' +
+								'above on the opening coil, the closing one is cleared, and ' +
+								'<b>nothing is saved yet</b>. Press Save to keep it, then ' +
+								'<b>Test the filter</b>.';
+						} else if (said) {
 							said.innerHTML = 'Pins ' + found.irCutPin1 + ' and ' +
 								found.irCutPin2 + ' are filled in above and ' +
 								'<b>nothing is saved yet</b>. Press Save to keep ' +

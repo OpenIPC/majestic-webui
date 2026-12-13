@@ -90,7 +90,9 @@
 		const v = S.resumeVerdict(info, scanProgress(), total);
 		if (!v) return;
 
-		const pads = (v.pins || []).map(Number).filter((n) => !isNaN(n));
+		// A held pad is journalled with no second pad (-1): not a pin to name
+		// or to put on the do-not-drive list.
+		const pads = (v.pins || []).map(Number).filter((n) => !isNaN(n) && n >= 0);
 		const both = pads.length > 1;
 		const named = both ? 'pins ' + esc(pads.join(' and ')) : 'pin ' + esc(String(pads[0]));
 
@@ -601,10 +603,45 @@
 						.then((r) => r.ok ? r.json()
 							: Promise.reject(new Error('HTTP ' + r.status)));
 				},
+				// The one-pad pass, once the pairs are done: the camera holds
+				// the pad high and answers when it lets go, so the picture is
+				// read while this request is still out. In flight the same way
+				// a pair is, under the pad's number alone.
+				hold: (p, ms) => {
+					const pr = scanProgress() || { sig: sig, done: [] };
+					pr.range = range;
+					pr.inflight = String(p);
+					scanRemember(pr);
+					return FETCH('/api/v1/gpio?hold=' + p + '&level=high&ms=' + ms,
+						{ method: 'POST', credentials: 'same-origin' })
+						.then((r) => r.ok ? r.json() : Promise.reject(new Error('HTTP ' + r.status)))
+						.then((j) => {
+							const p2 = scanProgress();
+							if (p2) { p2.inflight = null; scanRemember(p2); }
+							return j;
+						});
+				},
+				// A pad the one-pad pass is done with, kept beside the pairs so
+				// Carry on resumes the holds where they stopped instead of
+				// finding no pairs left and nothing to hold.
+				heldDone: (p) => {
+					const pr = scanProgress() || { sig: sig, done: [] };
+					pr.range = range;
+					pr.held = pr.held || [];
+					if (pr.held.indexOf(p) < 0) pr.held.push(p);
+					scanRemember(pr);
+				},
 				look: () => window.MajesticIrcut.snapshot('/image.jpg'),
 				wait: (ms) => new Promise((r) => setTimeout(r, ms)),
 				stopped: () => stop || stopped || generation !== gen,
 				onStep: (st) => {
+					if (st.single) {
+						t.textContent = 'No pair moved it. Holding pin ' + st.a +
+							', for a filter on one pin';
+						s.textContent = (st.index + 1) + ' of ' + st.total + ' pins';
+						pins.sweep(st.a, null);
+						return;
+					}
 					t.textContent = 'Trying pins ' + st.a + ' and ' + st.b;
 					s.textContent = (st.index + 1) + ' of ' + st.total;
 					// Both pads, not just the first. A pair is what gets
@@ -612,33 +649,89 @@
 					// disagree with the sentence above it.
 					pins.sweep(st.a, st.b);
 				},
-			}, todo).then((res) => {
+			}, todo, {
+				// The one-pad plan is the camera's, not the backlog's: a scan
+				// carried on after its pairs were done has none left to take
+				// pads from, and a pin with no partner is in no pair at all.
+				pads: S.pads(info, { part: part, only: range }),
+				held: (prog && prog.held) || [],
+			}).then((res) => {
 				pins.sweep(null, null);
 				// A sweep that ran to the end has nothing to carry on from.
 				if (res.done) scanRemember(null);
 				const found = res.pins;
 				if (!found) {
+					const h = res.holds || {};
+					// Said for what this run settled and no more. A stopped
+					// run proved nothing about the pins it did not reach; a
+					// refused hold is a pin never driven; an unclear one is a
+					// change seen but not confirmed (a dark frame, a picture
+					// that did not come back, a hold that did not repeat).
+					const left = [];
+					if (h.refused) left.push(h.refused + (h.refused > 1 ? ' pins' : ' pin') +
+						' the camera would not hold');
+					if (h.unclear) left.push(h.unclear + (h.unclear > 1 ? ' pins' : ' pin') +
+						' where the picture changed but could not be confirmed');
+					const head = res.stopped || !res.done
+						? '<b>Stopped.</b> The scan did not finish, so the pins it did ' +
+							'not reach are untested. Carrying on picks up where it stopped.'
+						: '<b>No wiring was confirmed.</b> No pair of pins, and no single ' +
+							'pin held on its own, moved the filter in a way that could be ' +
+							'confirmed. Either it is on pins this scan did not reach, or ' +
+							'there is not enough light to see it move. Try again in ' +
+							'daylight, or set the pins by hand.';
 					host.innerHTML = '<div class="mj-live-grp-head">' +
 						'<span class="mj-cap">Find the day/night filter</span>' +
 						'<span class="mj-live-rule"></span></div>' +
-						'<div class="alert alert-secondary py-2 px-3 mb-0 small">' +
-						'<b>Nothing moved the picture.</b> Either the filter is on a pair this ' +
-						'scan did not reach, or there is not enough light to see it move. ' +
-						'Try again in daylight, or set the pins by hand.' +
-						// Named because it is a real class of camera the sweep
-						// cannot reach, rather than a gap in the pad list. A
-						// single-pad filter is moved by HOLDING one pad at a
-						// level, and holding a pad is the thing this scan may
-						// not do: on a two-coil board it would leave a winding
-						// carrying current, which is why every actuation here
-						// is a brief pulse across a pair. So that wiring is
-						// found by hand and confirmed by the test (#273).
-						'<br><br>A filter driven from a single pad is not something ' +
-						'this sweep can find: it works by pulsing pairs, and a ' +
-						'single-pad filter is moved by holding one pad at a level, ' +
-						'which is not safe to do to a pad whose job is unknown. ' +
-						'If yours is wired that way, put the pad on the opening coil ' +
-						'yourself and press <b>Test the filter</b>.</div>';
+						'<div class="alert alert-secondary py-2 px-3 mb-0 small">' + head +
+						(left.length ? ' Not settled: ' + esc(left.join('; ')) + '.' : '') +
+						'</div>';
+					return;
+				}
+				// One pin with a spring (majestic#468): held, it moved the
+				// picture; let go, it came back; twice. majestic holds the
+				// opening coil at a level when the closing one is unset, and
+				// a pin that CLOSED the filter while held is the inverted kind.
+				if (found.single) {
+					host.innerHTML = '<div class="mj-live-grp-head">' +
+						'<span class="mj-cap">Find the day/night filter</span>' +
+						'<span class="mj-live-rule"></span></div>' +
+						'<div class="alert alert-success py-2 px-3 mb-2 small"><b>Found it.</b> ' +
+						'The filter is on one pin, ' + esc(String(found.pad)) + ': held ' +
+						(found.irCutSingleInvert ? 'high it closes' : 'high it opens') +
+						', and a spring brings it back when the pin is let go, so the ' +
+						'pin has to stay driven. It goes on the opening coil with ' +
+						'nothing on the closing one' +
+						(found.irCutSingleInvert ? ', and with the polarity inverted.' : '.') +
+						'</div><button type="button" class="btn btn-primary btn-sm" id="mj-scan-use">' +
+						'Use this as the filter&rsquo;s pin</button>' +
+						'<p class="x-small text-secondary mb-0 mt-2" id="mj-scan-used"></p>';
+					const said1 = host.querySelector('#mj-scan-used');
+					host.querySelector('#mj-scan-use').addEventListener('click', () => {
+						if (pins.use) { pins.use(found, said1); return; }
+						try {
+							sessionStorage.setItem(PROPOSAL_KEY, JSON.stringify({
+								irCutPin1: found.irCutPin1,
+								irCutPin2: null,
+								irCutSingleInvert: found.irCutSingleInvert,
+								single: true,
+								sig: SCAN().stamp(state.info || info),
+							}));
+						} catch (e) {
+							said1.textContent = 'This browser would not carry the '
+								+ 'find across. The pin is ' + found.irCutPin1
+								+ ', on the opening coil alone; set it on the '
+								+ 'Day / Night page.';
+							return;
+						}
+						said1.innerHTML = 'Taking you to <b>Day / Night</b>, where '
+							+ 'this lands in the wiring fields with the Save bar '
+							+ 'up \u2014 nothing is written until you press it.';
+						const link1 = document.querySelector(
+							'#mj-settings-nav a.nav-link[href*="tab=nightMode"]');
+						if (link1) link1.click();
+						else location.href = 'camera.cgi?tab=nightMode';
+					});
 					return;
 				}
 				// The pair itself was watched moving the picture, so it is
@@ -720,6 +813,18 @@
 					if (link) link.click();
 					else location.href = 'camera.cgi?tab=nightMode';
 				});
+			}).catch((e) => {
+				// A request that did not come back. The run has stopped, so
+				// the highlighted pin and the Scanning card go with it; the
+				// in-flight pin stays recorded, because whether the camera
+				// acted on it is not known, and the next visit asks.
+				pins.sweep(null, null);
+				host.innerHTML = '<div class="mj-live-grp-head">' +
+					'<span class="mj-cap">Find the day/night filter</span>' +
+					'<span class="mj-live-rule"></span></div>' +
+					'<div class="alert alert-warning py-2 px-3 mb-0 small">' +
+					'<b>The scan stopped: the camera did not answer.</b> ' +
+					esc(String((e && e.message) || e)) + '</div>';
 			});
 		});
 	}

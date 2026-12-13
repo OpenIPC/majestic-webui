@@ -101,9 +101,21 @@ What the daemon's endpoint guarantees, and anything touching pads must preserve:
   owners; they reach the page as `ownersUnknown`/`ptzUnknown`, which disables the
   sweep rather than printing "free" for a pad nobody checked.
 - `?pair=a,b` raises a against b then **brakes both**. The brake is not tidiness:
-  an IR-cut filter is an H-bridge across two pads, no single-pad operation
-  actuates it, and on a brake-held board the brake is what *holds* the position
+  most IR-cut filters are an H-bridge across two pads, no single-pad pulse
+  actuates one, and on a brake-held board the brake is what *holds* the position
   the actuation reached. `?park=a,b&mode=float` is the explicit release.
+- **Some filters are on one pad with a spring** (majestic#468, an AK3918EV200:
+  pad 42 held high swings it out and keeps it there, let go it springs back). A
+  pulse across any pair is two clicks that leave it where it was, so the pairs
+  find nothing. Once they are exhausted, `ircut-scan.js` holds each pad instead,
+  with the camera's `?hold=N&level=high&ms=2000` (majestic bounds a hold to two
+  seconds for exactly the case of a pad that is a coil), and reads the picture
+  *while* it is held — the request answers only when it lets go. A hit has to
+  move the picture while held, come back when let go, and do both again on a
+  second hold: a brake-held bridge springs open on the release and stays open,
+  and a latching filter stays where it went, so neither is taken for one pad. A
+  find is `irCutPin1` alone, with `irCutPin2` cleared (majestic's single-pad
+  mode) and `irCutSingleInvert` set when holding the pad *closed* the filter.
 - **A coil burns if current is left in it.** The pulse ceiling (40–400 ms) is a
   hardware limit, not a tuning knob, and is clamped whatever the request asks.
   Pads are braked on every exit including the client hanging up mid-pulse, an

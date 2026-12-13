@@ -34,6 +34,22 @@
 //   filter that springs open is brake-held and its pads must stay driven, one
 //   that stays closed is a latching type. That is worth knowing and costs one
 //   extra trial.
+//
+// AND YET SOME FILTERS ARE ON ONE PAD (majestic#468). An AK3918EV200 board's
+// owner measured theirs: GPIO 42 held high swings the filter out and keeps it
+// there, and let go, a spring brings it back. A pulse across any pair is two
+// clicks that leave the filter where it was, so by the time the picture is
+// read nothing has moved, and the pair sweep ran to the end and reported
+// nothing. So once the pairs are exhausted, each pad is HELD instead -- the
+// camera's own hold, bounded to two seconds by majestic for exactly the case
+// of a pad that turns out to be a coil -- and the picture is read WHILE it is
+// held. The single-pad sweep above went wrong by crediting a pad with a
+// change the release caused; this one cannot, because a hit has to show all
+// three things only a spring-return filter on that pad does: the picture
+// moves while the pad is held, comes BACK when it is let go, and does both
+// again on a second hold. A brake-held bridge springs open on the release and
+// stays open, and a latching filter stays where it went: neither comes back.
+// It runs after the pairs, never before, so a bridge is still found as one.
 (function () {
 	'use strict';
 
@@ -44,6 +60,15 @@
 	// Settle between actuating and believing the picture: the filter is
 	// mechanical and the encoder is a couple of frames behind it.
 	const SETTLE_MS = 900;
+	// A held pad: how long the camera holds it, and when into the hold the
+	// picture is read. The read has to land before the hold ends, snapshot
+	// and all, so it is taken well inside it; majestic will not hold a pad
+	// for longer than 2000 ms whatever is asked.
+	const HOLD_MS = 2000;
+	const HOLD_LOOK_MS = 700;
+	// ircut-check.js's floor for a frame with a picture in it (MIN_LIT): the
+	// share of the frame lit enough for its colour to mean anything.
+	const MIN_LIT = 0.5;
 
 	// Pairs that carry an IR-cut somewhere in the OpenIPC wiki's GPIO table,
 	// commonest first. A prior over PAIRS of numbers — no vendor is named and
@@ -86,7 +111,10 @@
 	// `part` is injected rather than looked up, for the reason `io` is in
 	// run(): it keeps this file free of siblings and lets the ordering be
 	// tested without a table, a camera or a browser.
-	function pairs(info, opts) {
+	// The pads that may be driven at all, per bank -- what both the pair plan
+	// and the one-pad plan are built from, so neither can drive a pad the
+	// other would have left alone.
+	function eligible(info, opts) {
 		opts = opts || {};
 		const skip = {};
 		// Pads with a job that is not this one. The two IR-cut coils are the
@@ -154,6 +182,12 @@
 			}
 			return pads;
 		});
+		return banks;
+	}
+
+	function pairs(info, opts) {
+		opts = opts || {};
+		const banks = eligible(info, opts);
 		const all = {};
 		banks.forEach((p) => p.forEach((n) => { all[n] = 1; }));
 
@@ -256,12 +290,15 @@
 		const dead = casualty(info);
 		if (dead) return { kind: 'down', pins: dead.pins, done: done, total: total };
 
+		// A pair is "a:b"; a held pad, from the one-pad pass, is "a".
 		if (saved.inflight) {
-			const pins = saved.inflight.split(':').map(Number);
-			if (pins.length === 2 && !isNaN(pins[0]) && !isNaN(pins[1]))
+			const pins = String(saved.inflight).split(':').map(Number);
+			if ((pins.length === 2 || pins.length === 1) &&
+					pins.every((n) => !isNaN(n) && n >= 0))
 				return { kind: 'cut', pins: pins, done: done, total: total };
 		}
-		if (done > 0 && done < total)
+		// Every pair done with holds begun is a scan in its one-pad pass.
+		if (done > 0 && (done < total || (saved.held || []).length > 0))
 			return { kind: 'more', pins: null, done: done, total: total };
 		return null;
 	}
@@ -287,11 +324,49 @@
 		return null;
 	}
 
+	// The pads a one-pad pass holds, in the order the pairs first name them:
+	// the pair list is already ordered by likelihood and already has every
+	// pad it must not touch taken out, so the pass inherits both.
+	function singles(list) {
+		const seen = {}, out = [];
+		(list || []).forEach((p) => {
+			[p[0], p[1]].forEach((n) => {
+				if (!seen[n]) { seen[n] = 1; out.push(n); }
+			});
+		});
+		return out;
+	}
+
+	// The whole one-pad plan for this camera: every pad the pairs may drive,
+	// in the order the FULL pair plan first names them, then any eligible pad
+	// no pair names -- a range of one pin has no pair at all, and a pad with
+	// no partner in its bank is still a pad a spring filter can be on. Built
+	// from the camera, never from a resumed backlog: a scan carried on after
+	// the pairs were done had none left to take its pads from.
+	function pads(info, opts) {
+		const out = singles(pairs(info, opts));
+		const seen = {};
+		out.forEach((n) => { seen[n] = 1; });
+		const rest = [];
+		eligible(info, opts).forEach((b) => b.forEach((n) => {
+			if (!seen[n]) { seen[n] = 1; rest.push(n); }
+		}));
+		const busy = {};
+		((opts && opts.part && opts.part.busy) || []).forEach((n) => { busy[n] = 1; });
+		rest.sort((x, y) => (busy[x] ? 1 : 0) - (busy[y] ? 1 : 0) || x - y);
+		return out.concat(rest);
+	}
+
 	// The run. `io` is injected so the ordering can be tested without hardware:
 	//   io.drive(a, b) -> actuate a high against b low, leaving the pair braked
 	//   io.release(a, b) -> float both, undoing the brake
+	//   io.hold(p, ms) -> hold p high for ms, resolving when it is let go
+	//     (optional: without it there is no one-pad pass); io.heldDone(p)
+	//     records a pad the pass has finished with, and opts.held lists the
+	//     ones a resumed scan already has. opts.pads is the one-pad plan,
+	//     pads(info, ...), when the caller has the camera's pad map
 	//   io.look() -> stats from a/ircut-check.js
-	//   io.wait(ms), io.onStep({a, b, index, total}), io.stopped()
+	//   io.wait(ms), io.onStep({a, b, index, total, single}), io.stopped()
 	//
 	// Nothing is written to the camera's configuration here. The scan proposes;
 	// saving and testing are separate, deliberate acts.
@@ -317,9 +392,104 @@
 					return c ? { a: a, b: b, opens: c.opens, after: after } : null;
 				});
 
+		// A frame a colour statistic can be taken of: enough of it lit
+		// (ircut-check.js stats() 'lit'). A dark or blank frame scores gmin 0,
+		// which reads as a closed filter, so a pad that blacked the picture
+		// out while held -- and back on release -- would pass for an inverted
+		// filter on it. Such a frame is no answer either way.
+		const usable = (st) => !!st && st.n > 0 && !(st.lit < MIN_LIT);
+
+		// One hold of pad p: the picture at rest just before it, while it is
+		// held, and after it is let go; null when the camera refused, the
+		// reply was not a hold, or a frame cannot be trusted.
+		//
+		// "While held" has to be true of the frame, not of when it was asked
+		// for. The camera answers the hold when it lets go, so a snapshot that
+		// came back after that answer may have been taken after the release:
+		// it is thrown away rather than credited to the hold.
+		const holdLook = (p) => {
+			let rest = null, during = null, let_go = false, outcome = null;
+			return io.look().then((st) => {
+				rest = st;
+				if (io.stopped && io.stopped()) return null;
+				const held = Promise.resolve(io.hold(p, HOLD_MS)).then(
+					(r) => { let_go = true; outcome = r; return r; },
+					(e) => { let_go = true; throw e; });
+				// Watched from the moment it is sent, so a failure is never
+				// an unhandled rejection while the snapshot is still out.
+				held.catch(() => {});
+				return io.wait(Math.min(HOLD_LOOK_MS, settle))
+					.then(() => io.look())
+					.then((st) => { during = let_go ? null : st; return held; })
+					.then((r) => {
+						// Only a reply that says a hold was done is one. A
+						// camera that does not know ?hold= answers with the
+						// pad map, and taking that for a hold would report
+						// every pad as tried and still.
+						if (!r || r.done !== true || typeof r.ms !== 'number')
+							return { refused: true };
+						return io.wait(settle).then(() => io.look())
+							.then((after) => ({ rest: rest, during: during, after: after }));
+					});
+			});
+		};
+		// A spring on p: moved while held, and when let go came most of the
+		// way back -- to within a third of the change, and to below the hit
+		// threshold. Not crossing the threshold on release alone would accept
+		// a change that barely cleared it and then stayed.
+		const spring = (h) => {
+			if (!h || h.refused) return { verdict: h ? 'refused' : null };
+			if (![h.rest, h.during, h.after].every(usable)) return { verdict: 'unclear' };
+			const c = classify(h.rest.gmin, h.during.gmin);
+			if (!c) return { verdict: null };
+			const left = h.after.gmin - h.rest.gmin;
+			if (Math.abs(left) >= HIT_DELTA || Math.abs(left) > Math.abs(c.delta) / 3)
+				return { verdict: 'unclear' };
+			return { verdict: 'spring', c: c };
+		};
+		const tally = { refused: 0, unclear: 0, held: 0 };
+		const singleTrial = (p) => holdLook(p).then((h) => {
+			const s1 = spring(h);
+			if (s1.verdict === 'refused') { tally.refused++; return null; }
+			if (h) tally.held++;
+			if (s1.verdict === 'unclear') { tally.unclear++; return null; }
+			if (s1.verdict !== 'spring') return null;
+			// Again, against a fresh resting frame: a change that does not
+			// repeat was not the pad's. Not if the owner has stopped the scan
+			// in the meantime -- a Stop is no more holds.
+			if (io.stopped && io.stopped()) return null;
+			return holdLook(p).then((h2) => {
+				const s2 = spring(h2);
+				if (s2.verdict === 'spring' && s2.c.opens === s1.c.opens)
+					return { pad: p, opens: s1.c.opens };
+				tally.unclear++;
+				return null;
+			});
+		});
+		const plan = io.hold ? (opts.pads || singles(list)) : [];
+		const skipHeld = {};
+		(opts.held || []).forEach((n) => { skipHeld[n] = 1; });
+		const holdPads = plan.filter((n) => !skipHeld[n]);
+		const holdStep = (j) => {
+			if (io.stopped && io.stopped())
+				return Promise.resolve({ found: null, done: false, stopped: true });
+			if (j >= holdPads.length)
+				return Promise.resolve({ found: null, done: true });
+			const p = holdPads[j];
+			if (io.onStep) {
+				io.onStep({ a: p, b: null, single: true, index: j, total: holdPads.length });
+			}
+			return singleTrial(p).then((hit) => {
+				if (hit) return { found: null, single: hit, done: false };
+				if (io.heldDone) io.heldDone(p);
+				return holdStep(j + 1);
+			});
+		};
+
 		const step = (i) => {
-			if (i >= list.length || (io.stopped && io.stopped()))
-				return Promise.resolve({ found: null, done: i >= list.length });
+			if (io.stopped && io.stopped())
+				return Promise.resolve({ found: null, done: false, stopped: true });
+			if (i >= list.length) return holdStep(0);
 			const a = list[i][0], b = list[i][1];
 			if (io.onStep) io.onStep({ a: a, b: b, index: i, total: list.length });
 			// Both orderings before moving on: one of them drives the direction
@@ -338,6 +508,16 @@
 			base = first;
 			return step(0);
 		}).then((res) => {
+			// What the one-pad pass could not answer: a refused hold is a pad
+			// never driven, and an unclear one a change nobody could confirm.
+			// A "nothing moved" that hides either would be a claim about pads
+			// this run did not settle.
+			res.holds = { planned: holdPads.length, held: tally.held,
+				refused: tally.refused, unclear: tally.unclear };
+			if (res.single) {
+				res.pins = onePad(res.single);
+				return res;
+			}
 			if (!res.found) return res;
 			return finish(io, res.found, base, settle).then((d) => {
 				res.pins = d;
@@ -415,8 +595,29 @@
 			.catch(() => out);
 	}
 
+	// What a one-pad find means for majestic: that pad on the opening coil and
+	// nothing on the other, which is majestic's single-pad mode -- it HOLDS
+	// irCutPin1 at a level, high for night unless irCutSingleInvert says low.
+	// A pad that CLOSED the filter while held is the inverted kind. The
+	// filter is left where its spring puts it, which is where it rests.
+	function onePad(hit) {
+		return {
+			single: true,
+			pad: hit.pad,
+			opensWhenHigh: hit.opens ? hit.pad : null,
+			closesWhenHigh: hit.opens ? null : hit.pad,
+			irCutPin1: hit.pad,
+			irCutPin2: null,
+			irCutSingleInvert: !hit.opens,
+			// It springs back when let go, so it has to be held.
+			brakeHeld: true,
+			settled: true,
+		};
+	}
+
 	const api = {
 		pairs: pairs, classify: classify, casualty: casualty, run: run, finish: finish,
+		singles: singles, pads: pads, eligible: eligible, onePad: onePad, HOLD_MS: HOLD_MS, HOLD_LOOK_MS: HOLD_LOOK_MS,
 		stamp: stamp, remaining: remaining, resumeVerdict: resumeVerdict, key: key,
 		KNOWN_PAIRS: KNOWN_PAIRS, HIT_DELTA: HIT_DELTA, SETTLE_MS: SETTLE_MS,
 	};
