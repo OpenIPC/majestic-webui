@@ -1,4 +1,4 @@
-// Finding the IR-cut wiring by driving pairs of pads.
+// Finding the IR-cut wiring by driving pairs of pads, and holding single ones.
 //
 // This exists because the subject drives hardware blind and reports a verdict
 // nobody can check by eye. Two GPIO numbers written into majestic's config look
@@ -528,6 +528,151 @@ group('run: it finds the pair, and only the pair');
 				/opening coil/.test(label.irCutPin1 || ''), label.irCutPin1);
 			check('and irCutPin2 the one it calls the closing coil',
 				/closing coil/.test(label.irCutPin2 || ''), label.irCutPin2);
+			return twelfth();
+		});
+	}
+
+	// A filter on ONE pad with a spring (majestic#468, measured on an
+	// AK3918EV200): `pad` held high swings it out of the light path, let go
+	// the spring brings it back. A pulse is two clicks that leave it where it
+	// was, so no pair ever moves it. `invert`: held high CLOSES it, and it
+	// rests open. hold() lets go on a later turn of the loop, after the scan's
+	// look inside the hold, which is the order a camera keeps.
+	function spring(pad, opts) {
+		opts = opts || {};
+		const log = [];
+		let held = false;
+		const restOpen = !!opts.invert;
+		return {
+			log: log,
+			get open() { return held ? !opts.invert : restOpen; },
+			io: {
+				drive: (a, b) => { log.push('drive ' + a + ',' + b); return Promise.resolve({ done: true }); },
+				release: (a, b) => { log.push('release ' + a + ',' + b); return Promise.resolve({ done: true }); },
+				hold: (p) => {
+					log.push('hold ' + p);
+					if (opts.refuse === p) return Promise.resolve({ hold: p, done: false });
+					if (p === pad) held = true;
+					return new Promise((r) => setTimeout(() => { held = false; r({ done: true }); }, 0));
+				},
+				look: () => Promise.resolve((held ? !opts.invert : restOpen) ? OPEN : CLOSED),
+				wait: () => Promise.resolve(),
+			},
+		};
+	}
+
+	function twelfth() {
+		group('run: a filter on one pad with a spring is found by holding it (#468)');
+		const c = spring(42);
+		const list = [[41, 42], [43, 44], [40, 41]];
+		return scan.run(c.io, list, { settleMs: 0 }).then((r) => {
+			check('the pairs found nothing, as they cannot', !r.found, JSON.stringify(r.found));
+			check('the pads were held after the pairs, never before',
+				c.log.findIndex((l) => /^hold/.test(l)) > c.log.lastIndexOf('release 40,41'),
+				c.log.join(' | '));
+			const p = r.pins || {};
+			check('pad 42 is the filter, on its own', p.single === true && p.pad === 42, JSON.stringify(p));
+			check('...filed as irCutPin1 with nothing on irCutPin2',
+				p.irCutPin1 === 42 && p.irCutPin2 === null, JSON.stringify(p));
+			check('held high it OPENS, so the polarity is not inverted',
+				p.opensWhenHigh === 42 && p.irCutSingleInvert === false, JSON.stringify(p));
+			check('a hit is held twice: a change that does not repeat is not the pad\'s',
+				c.log.filter((l) => l === 'hold 42').length === 2, c.log.join(' | '));
+			check('pads are held in the order the pairs name them',
+				c.log.filter((l) => /^hold/.test(l)).slice(0, 2).join(',') === 'hold 41,hold 42',
+				c.log.join(' | '));
+			check('and the filter is left at rest, closed', c.open === false);
+			return thirteenth();
+		});
+	}
+
+	function thirteenth() {
+		group('run: a pad that CLOSES the filter while held is the inverted kind');
+		const c = spring(7, { invert: true });
+		return scan.run(c.io, [[6, 7]], { settleMs: 0 }).then((r) => {
+			const p = r.pins || {};
+			check('found, and it closes when high', p.single && p.closesWhenHigh === 7, JSON.stringify(p));
+			check('so majestic is told irCutSingleInvert', p.irCutSingleInvert === true, JSON.stringify(p));
+			return fourteenth();
+		});
+	}
+
+	// The history at the top of this file: a pad credited with a change the
+	// RELEASE caused. A latching filter on 20/21, which no pair in the list
+	// reaches, moves when 20 is held against a pulled-down 21 -- and stays
+	// there when 20 is let go. That is not a spring and not one pad.
+	function fourteenth() {
+		group('run: a hold that moves the filter for good is not a one-pad find');
+		const log = [];
+		let open = false;
+		const io = {
+			drive: () => Promise.resolve({ done: true }),
+			release: () => Promise.resolve({ done: true }),
+			hold: (p) => {
+				log.push('hold ' + p);
+				if (p === 20) open = true;
+				return new Promise((r) => setTimeout(() => r({ done: true }), 0));
+			},
+			look: () => Promise.resolve(open ? OPEN : CLOSED),
+			wait: () => Promise.resolve(),
+		};
+		return scan.run(io, [[19, 20], [22, 23]], { settleMs: 0 }).then((r) => {
+			check('nothing is reported', !r.pins, JSON.stringify(r.pins));
+			check('and the sweep ran to the end', r.done === true);
+			return fifteenth();
+		});
+	}
+
+	function fifteenth() {
+		group('run: a change that comes and goes once is not a find');
+		let n = 0, held = false;
+		const io = {
+			drive: () => Promise.resolve({ done: true }),
+			release: () => Promise.resolve({ done: true }),
+			// Something else in the scene flickered on the first hold of 5.
+			hold: (p) => {
+				if (p === 5) { n++; held = n === 1; }
+				return new Promise((r) => setTimeout(() => { held = false; r({ done: true }); }, 0));
+			},
+			look: () => Promise.resolve(held ? OPEN : CLOSED),
+			wait: () => Promise.resolve(),
+		};
+		return scan.run(io, [[5, 6]], { settleMs: 0 }).then((r) => {
+			check('one unrepeated change is ruled out', !r.pins, JSON.stringify(r.pins));
+			return sixteenth();
+		});
+	}
+
+	function sixteenth() {
+		group('run: a hold the camera refuses is skipped, and the next pad held');
+		const c = spring(9, { refuse: 8 });
+		return scan.run(c.io, [[8, 9]], { settleMs: 0 }).then((r) => {
+			check('8 was refused and 9 still found',
+				r.pins && r.pins.pad === 9 && c.log.indexOf('hold 8') >= 0, c.log.join(' | '));
+			return seventeenth();
+		});
+	}
+
+	function seventeenth() {
+		group('run: a bridge is still found as a pair, and nothing is held');
+		const c = camera(11, 10);
+		const held = [];
+		c.io.hold = (p) => { held.push(p); return Promise.resolve({ done: true }); };
+		return scan.run(c.io, scan.pairs(B10), { settleMs: 0 }).then((r) => {
+			check('the pair', r.pins && !r.pins.single && r.pins.irCutPin2 === 10, JSON.stringify(r.pins));
+			check('no pad was held', held.length === 0, held.join(','));
+			return eighteenth();
+		});
+	}
+
+	function eighteenth() {
+		group('run: without io.hold there is no one-pad pass');
+		const c = spring(42);
+		delete c.io.hold;
+		return scan.run(c.io, [[41, 42]], { settleMs: 0 }).then((r) => {
+			check('nothing found, and the sweep is done', !r.pins && r.done === true, JSON.stringify(r));
+			check('singles() takes the pads in the order the pairs name them',
+				scan.singles([[11, 10], [10, 12], [3, 4]]).join(',') === '11,10,12,3,4');
 			done();
 		});
 	}
