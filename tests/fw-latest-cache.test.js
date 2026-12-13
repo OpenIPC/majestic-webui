@@ -169,25 +169,48 @@ group('fw_latest_build asks for a single build and update.cgi warms the shared c
 	check('fw_latest_build passes --list-builds=1', fwSrc.indexOf('sysupgrade --list-builds=1') >= 0);
 
 	const updSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'cgi-bin', 'update.cgi'), 'utf8');
-	const m = updSrc.match(/if \[ -n "\$fw_part" \]; then[\s\S]*?fi/);
-	check('update.cgi warms fw-latest cache on part=offer', !!m);
+	const m = updSrc.match(/if \[ -n "\$fw_part" \] && \[ -z "\$fw_active" \]; then[\s\S]*?\n\tfi/);
+	check('update.cgi syncs fw-latest cache on part=offer', !!m);
 	if (m) {
 		const c = camera(MINE);
 		c.builds(['nightly-20261001-aaaa111']);
-		execFileSync('sh', ['-c', m[0]], {
+		const snippet = m[0].replace('_fw_cache=/tmp/fw-latest.json', '_fw_cache=' + c.cache);
+		execFileSync('sh', ['-c', snippet], {
 			env: Object.assign({}, process.env, {
-				fw_part: 'offer',
-				FW_LATEST_CACHE: c.cache,
-				inst_sha: 'aaaa111',
-				ver: 'nightly-20261001-aaaa111',
-				latest_sha: 'aaaa111',
-				fw_cmp: 'false',
+				fw_part: 'offer', fw_active: '',
+				inst_sha: 'aaaa111', ver: 'nightly-20261001-aaaa111',
+				latest_sha: 'aaaa111', _fw_cache_newer: 'false',
 			}),
 		});
 		const a = c.get();
 		check('j/fw-latest.cgi reuses the cache update.cgi just warmed without re-running sysupgrade',
 			c.asks === 0 && a.newer === false && a.latest === 'nightly-20261001-aaaa111',
 			`asks=${c.asks} body=${JSON.stringify(a)}`);
+
+		// A subsequent failed offer check clears a stale newer:true so the notice cannot contradict Update.
+		fs.writeFileSync(c.cache, '{"installed":"aaaa111","latest":"nightly-20261002-bbbb222","latestSha":"bbbb222","newer":true}');
+		execFileSync('sh', ['-c', snippet], {
+			env: Object.assign({}, process.env, {
+				fw_part: 'offer', fw_active: '',
+				inst_sha: 'aaaa111', ver: '', latest_sha: '', _fw_cache_newer: 'null',
+			}),
+		});
+		const b = c.get();
+		check('failed offer check replaces stale newer:true with newer:null',
+			c.asks === 0 && b.newer === null && b.latest === '', JSON.stringify(b));
+
+		// When j/fw-latest.cgi holds .busy, update.cgi skips writing and leaves the lock intact.
+		fs.mkdirSync(c.busy);
+		execFileSync('sh', ['-c', snippet], {
+			env: Object.assign({}, process.env, {
+				fw_part: 'offer', fw_active: '',
+				inst_sha: 'aaaa111', ver: 'nightly-20261001-aaaa111',
+				latest_sha: 'aaaa111', _fw_cache_newer: 'false',
+			}),
+		});
+		check('active .busy lock is respected and left intact',
+			fs.existsSync(c.busy) && JSON.parse(fs.readFileSync(c.cache, 'utf8')).newer === null);
+		fs.rmdirSync(c.busy);
 	}
 }
 
