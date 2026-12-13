@@ -83,22 +83,45 @@ adapter_cache=""
 adapter_scan() {
 	[ -n "$adapter_cache" ] && return
 	local cache_file="/tmp/webui/adapters.cache"
-	if [ -f "$cache_file" ] && [ ! /etc/os-release -nt "$cache_file" ] &&
-		[ ! /var/www/cgi-bin/network.cgi -nt "$cache_file" ]; then
-		adapter_cache=$(cat "$cache_file" 2>/dev/null)
-		if [ -n "$adapter_cache" ]; then
-			adapter_cache="${adapter_cache}
+	local ref stale=""
+	if [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; then
+		for ref in /etc/os-release /var/www/cgi-bin/network.cgi /lib/modules /etc/wireless /etc/wireless/usb /etc/wireless/sdio /etc/wireless/modem; do
+			[ -e "$ref" ] && [ "$ref" -nt "$cache_file" ] && { stale=1; break; }
+		done
+		if [ -z "$stale" ]; then
+			adapter_cache=$(cat "$cache_file" 2>/dev/null)
+			if [ -n "$adapter_cache" ]; then
+				adapter_cache="${adapter_cache}
 "
-			return
+				return
+			fi
 		fi
 	fi
-	local have=" $(find /lib/modules -name '*.ko' 2>/dev/null |
-		sed 's|.*/||; s|\.ko$||' | tr '\n' ' ') "
-	local bus f id pad tok ms m ok driver
+	local have_list scan_ok=1
+	have_list=$(find /lib/modules -name '*.ko' 2>/dev/null) || scan_ok=""
+	local have=" $(printf '%s\n' "$have_list" | sed 's|.*/||; s|\.ko$||' | tr '\n' ' ') "
+	local bus f id pad tok ms m ok driver parsed
 	local TAB=$(printf '\t')
 	for bus in usb sdio modem; do
 		f="/etc/wireless/$bus"
 		[ -r "$f" ] || continue
+		parsed=$(awk '
+	/^if \[ "\$1" = "/ { split($0, a, "\""); id = a[4]; mods = ""; pad = "-"; next }
+	id != "" && /set_gpio/ {
+		if (pad == "-") { n = split($0, g, /[ \t]+/); for (k = 1; k < n; k++) if (g[k] == "set_gpio") pad = g[k + 1] }
+	}
+	id != "" && /modprobe/ {
+		m = $0; sub(/.*modprobe[ \t]+/, "", m); sub(/[ \t].*/, "", m); mods = mods " " m
+	}
+	id != "" && /^fi/ {
+		tok = "-"
+		n = split(id, part, "-")
+		for (k = 1; k <= n; k++)
+			if (part[k] ~ /^(t[0-9]+|hi[0-9]{4}[a-z0-9]*|gk[0-9]{4}[a-z0-9]*|ssc[0-9]{3}[a-z0-9]*)$/) tok = part[k]
+		print id "\t" pad "\t" tok "\t" mods
+		id = ""
+	}
+' "$f") || { scan_ok=""; continue; }
 		# One pass: the id, the pad it raises first, the SoC its name claims,
 		# and every module it loads. Doing the name-splitting here keeps the
 		# shell loop below free of subshells.
@@ -125,31 +148,20 @@ adapter_scan() {
 			adapter_cache="${adapter_cache}${bus}${TAB}${driver}${TAB}${id}${TAB}${pad}
 "
 		done <<EOF
-$(awk '
-	/^if \[ "\$1" = "/ { split($0, a, "\""); id = a[4]; mods = ""; pad = "-"; next }
-	id != "" && /set_gpio/ {
-		if (pad == "-") { n = split($0, g, /[ \t]+/); for (k = 1; k < n; k++) if (g[k] == "set_gpio") pad = g[k + 1] }
-	}
-	id != "" && /modprobe/ {
-		m = $0; sub(/.*modprobe[ \t]+/, "", m); sub(/[ \t].*/, "", m); mods = mods " " m
-	}
-	id != "" && /^fi/ {
-		tok = "-"
-		n = split(id, part, "-")
-		for (k = 1; k <= n; k++)
-			if (part[k] ~ /^(t[0-9]+|hi[0-9]{4}[a-z0-9]*|gk[0-9]{4}[a-z0-9]*|ssc[0-9]{3}[a-z0-9]*)$/) tok = part[k]
-		print id "\t" pad "\t" tok "\t" mods
-		id = ""
-	}
-' "$f")
+$parsed
 EOF
 	done
+	# Only persist a complete, non-empty scan; a transient error must retry next request.
+	if [ -n "$scan_ok" ] && [ -n "$adapter_cache" ] && [ -d /tmp/webui ] && [ ! -L /tmp/webui ] && [ -w /tmp/webui ]; then
+		local tmp_cache
+		tmp_cache=$(mktemp /tmp/webui/adapters.cache.XXXXXX 2>/dev/null)
+		if [ -n "$tmp_cache" ]; then
+			printf '%s' "$adapter_cache" > "$tmp_cache" 2>/dev/null &&
+				mv -f "$tmp_cache" "$cache_file" 2>/dev/null || rm -f "$tmp_cache" 2>/dev/null
+		fi
+	fi
 	# A scan that finds nothing must not re-run on every later call.
 	[ -n "$adapter_cache" ] || adapter_cache="$TAB$TAB$TAB"
-	if [ -d /tmp/webui ] && [ -w /tmp/webui ]; then
-		printf '%s' "$adapter_cache" > "$cache_file.$$" 2>/dev/null &&
-			mv -f "$cache_file.$$" "$cache_file" 2>/dev/null || rm -f "$cache_file.$$" 2>/dev/null
-	fi
 }
 
 # bus, driver, id, pad -- for one bus.

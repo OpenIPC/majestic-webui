@@ -120,7 +120,8 @@ group('net_read parses interfaces, routes, and wpa_supplicant without extra fork
 		const patched = nr
 			.replaceAll('/etc/network/interfaces.d/$1', ifFile)
 			.replaceAll('/tmp/wpa_supplicant.conf', wpaFile)
-			.replaceAll('/etc/resolv.conf', resolvFile);
+			.replaceAll('/etc/resolv.conf', resolvFile)
+			.replaceAll('/var/run/udhcpc.$1.pid', path.join(tmp, 'udhcpc.pid'));
 		const script = `netapply_pending() { return 1; }
 ifconfig() { printf '          inet addr:10.0.0.5  Bcast:10.0.0.255  Mask:255.255.255.0\\n'; }
 ip() { printf 'default via 192.0.2.1 dev eth0\\ndefault via 10.0.0.1 dev wlan0 metric 10\\n'; }
