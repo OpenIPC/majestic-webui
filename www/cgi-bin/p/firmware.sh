@@ -68,7 +68,7 @@ fw_latest_build() {
 	command -v sysupgrade >/dev/null 2>&1 || return 0
 	find /tmp -maxdepth 1 -name 'fw-builds.*' -mmin +1 -exec rm -f {} + 2>/dev/null
 	out=$(mktemp /tmp/fw-builds.XXXXXX 2>/dev/null) || return 0
-	timeout 15 sysupgrade --list-builds >"$out" 2>/dev/null
+	timeout 15 sysupgrade --list-builds=1 >"$out" 2>/dev/null
 	grep -Eo '[A-Za-z0-9._]+-[0-9]{8}-[0-9a-f]+' "$out" | head -1
 	rm -f "$out"
 }

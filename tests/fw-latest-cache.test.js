@@ -163,4 +163,32 @@ group('one check at a time');
 	check('and leaves the winner\'s lock where it is', fs.existsSync(path.join(c.busy, 'held')));
 }
 
+group('fw_latest_build asks for a single build and update.cgi warms the shared cache');
+{
+	const fwSrc = fs.readFileSync(FW_SH, 'utf8');
+	check('fw_latest_build passes --list-builds=1', fwSrc.indexOf('sysupgrade --list-builds=1') >= 0);
+
+	const updSrc = fs.readFileSync(path.join(__dirname, '..', 'www', 'cgi-bin', 'update.cgi'), 'utf8');
+	const m = updSrc.match(/if \[ -n "\$fw_part" \]; then[\s\S]*?fi/);
+	check('update.cgi warms fw-latest cache on part=offer', !!m);
+	if (m) {
+		const c = camera(MINE);
+		c.builds(['nightly-20261001-aaaa111']);
+		execFileSync('sh', ['-c', m[0]], {
+			env: Object.assign({}, process.env, {
+				fw_part: 'offer',
+				FW_LATEST_CACHE: c.cache,
+				inst_sha: 'aaaa111',
+				ver: 'nightly-20261001-aaaa111',
+				latest_sha: 'aaaa111',
+				fw_cmp: 'false',
+			}),
+		});
+		const a = c.get();
+		check('j/fw-latest.cgi reuses the cache update.cgi just warmed without re-running sysupgrade',
+			c.asks === 0 && a.newer === false && a.latest === 'nightly-20261001-aaaa111',
+			`asks=${c.asks} body=${JSON.stringify(a)}`);
+	}
+}
+
 done();

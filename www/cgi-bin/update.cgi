@@ -185,6 +185,14 @@
 		if [ -z "$network_gateway" ]; then fw_why="noroute"; else fw_why="nocheck"; fi
 	else
 		fw_cmp=$(fw_newer "$fw_build" "$ver")
+		if [ -n "$fw_part" ]; then
+			# Warm j/fw-latest.cgi's cache from this live check so leaving Update does not re-run sysupgrade.
+			_fw_cache="${FW_LATEST_CACHE:-/tmp/fw-latest.json}"
+			_fw_tmp="$_fw_cache.$$"
+			printf '{"installed":"%s","latest":"%s","latestSha":"%s","newer":%s}' \
+				"$inst_sha" "$ver" "$latest_sha" "$fw_cmp" > "$_fw_tmp" 2>/dev/null &&
+				mv -f "$_fw_tmp" "$_fw_cache" 2>/dev/null || rm -f "$_fw_tmp" 2>/dev/null
+		fi
 		if [ "$fw_cmp" = false ]; then
 			fw_state="current"; fw_cmp=""
 			fw_sev="ok"
