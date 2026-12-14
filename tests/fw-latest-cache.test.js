@@ -174,7 +174,7 @@ group('fw_latest_build asks for a single build and update.cgi warms the shared c
 	if (m) {
 		const c = camera(MINE);
 		c.builds(['nightly-20261001-aaaa111']);
-		const snippet = m[0].replace('_fw_cache=/tmp/fw-latest.json', '_fw_cache=' + c.cache);
+		const snippet = '. "' + FW_SH + '"\n' + m[0].replace('_fw_cache=/tmp/fw-latest.json', '_fw_cache=' + c.cache);
 		execFileSync('sh', ['-c', snippet], {
 			env: Object.assign({}, process.env, {
 				fw_part: 'offer', fw_active: '',

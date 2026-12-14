@@ -204,12 +204,7 @@
 		# taking its .busy lock so an in-flight background check cannot race or overwrite us.
 		_fw_cache=/tmp/fw-latest.json
 		if mkdir "$_fw_cache.busy" 2>/dev/null; then
-			_fw_tmp=$(mktemp "${_fw_cache%/*}/fw-latest.XXXXXX" 2>/dev/null)
-			if [ -n "$_fw_tmp" ]; then
-				printf '{"installed":"%s","latest":"%s","latestSha":"%s","newer":%s}' \
-					"$inst_sha" "$ver" "$latest_sha" "$_fw_cache_newer" > "$_fw_tmp" 2>/dev/null &&
-					mv -f "$_fw_tmp" "$_fw_cache" 2>/dev/null || rm -f "$_fw_tmp" 2>/dev/null
-			fi
+			fw_latest_cache_write "$_fw_cache" "$inst_sha" "$ver" "$latest_sha" "$_fw_cache_newer" >/dev/null
 			rmdir "$_fw_cache.busy" 2>/dev/null
 		fi
 	fi
