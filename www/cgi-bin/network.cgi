@@ -47,8 +47,10 @@ while IFS="=" read -r _k _v; do
 " ;;
 		wlanappass) env_diag="${env_diag}wlanappass=<hidden>
 " ;;
-		*wlan*|*netaddr*) env_diag="${env_diag}${_k}=${_v}
+		*) case "${_k}=${_v}" in
+			*wlan*|*netaddr*) env_diag="${env_diag}${_k}=${_v}
 " ;;
+		esac ;;
 	esac
 done <<EOF
 $(fw_printenv 2>/dev/null)
@@ -83,11 +85,20 @@ adapter_cache=""
 adapter_scan() {
 	[ -n "$adapter_cache" ] && return
 	local cache_file="/tmp/webui/adapters.cache"
-	local ref stale=""
+	local ref stale="" scan_dirs="" newer=""
 	if [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; then
-		for ref in /etc/os-release /var/www/cgi-bin/network.cgi /lib/modules /etc/wireless /etc/wireless/usb /etc/wireless/sdio /etc/wireless/modem; do
+		for ref in /etc/os-release /var/www/cgi-bin/network.cgi; do
 			[ -e "$ref" ] && [ "$ref" -nt "$cache_file" ] && { stale=1; break; }
 		done
+		if [ -z "$stale" ]; then
+			for ref in /lib/modules /etc/wireless; do
+				[ -d "$ref" ] && scan_dirs="$scan_dirs $ref/"
+			done
+			if [ -n "$scan_dirs" ]; then
+				newer=$(find $scan_dirs -newer "$cache_file" 2>/dev/null) || stale=1
+				[ -n "$newer" ] && stale=1
+			fi
+		fi
 		if [ -z "$stale" ]; then
 			adapter_cache=$(cat "$cache_file" 2>/dev/null)
 			if [ -n "$adapter_cache" ]; then
@@ -367,6 +378,11 @@ _resolv_loaded=""
 _wpa_parsed=""
 _wpa_now_ssid=""
 _wpa_now_psk=""
+net_read_invalidate() {
+	_ip4_routes=""; _ip4_routes_loaded=""
+	_resolv_ns=""; _resolv_loaded=""
+	_wpa_parsed=""; _wpa_now_ssid=""; _wpa_now_psk=""
+}
 net_read() {
 	local f="/etc/network/interfaces.d/$1"
 	local k a b c d line tok gw dev prev
@@ -803,6 +819,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 				rm -f /etc/wlanap.pass
 				/etc/init.d/S41wlanap stop >/dev/null 2>&1 || true
 			fi
+			net_read_invalidate
 			net_read "$edit_iface"
 			msg="Network configuration reset to the firmware's."
 			net_pending "$edit_iface" && msg="$msg It takes effect when the camera restarts."
@@ -956,6 +973,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 				# happened to target the interface the camera was using, so
 				# saving the other one reported a bare "Network settings
 				# saved." that reads as applied.
+				net_read_invalidate
 				net_read "$edit_iface"
 				msg="Network settings saved."
 				if ! iface_is_booted "$edit_iface"; then

@@ -133,6 +133,79 @@ printf '%s|%s|%s|%s|%s|%s|%s|%s|%s|%s|%s' "$cfg_mode" "$cfg_address" "$cfg_netma
 		const want = 'static|10.0.0.5|255.255.255.0|10.0.0.1|1.1.1.1|static|10.0.0.5|10.0.0.1|9.9.9.9|My Wi-Fi|0123456789abcdef';
 		check('net_read parses static iface (no trailing newline), route, resolv, and quoted wpa_supplicant',
 			r.status === 0 && r.stdout === want, `rc=${r.status} out=${JSON.stringify(r.stdout)} err=${JSON.stringify(r.stderr)}`);
+
+		const inv = lift(fs.readFileSync(PAGE, 'utf8'), 'net_read_invalidate');
+		check('net_read_invalidate is found in network.cgi', inv !== null);
+		if (inv) {
+			const script2 = `netapply_pending() { return 1; }
+ifconfig() { printf '          inet addr:10.0.0.5  Bcast:10.0.0.255  Mask:255.255.255.0\\n'; }
+ip() { [ -f "${tmp}/r2" ] && printf 'default via 10.0.0.254 dev wlan0\\n' || printf 'default via 10.0.0.1 dev wlan0\\n'; }
+_ip4_routes=""; _ip4_routes_loaded=""; _resolv_ns=""; _resolv_loaded=""; _wpa_parsed=""; _wpa_now_ssid=""; _wpa_now_psk=""
+${inv}
+${patched}
+net_read wlan0
+: > "${tmp}/r2"
+printf 'nameserver 1.0.0.1\\n' > "${resolvFile}"
+printf 'network={\\n\\tssid="NewNet"\\n\\tpsk=fedcba9876543210\\n}\\n' > "${wpaFile}"
+net_read_invalidate
+net_read wlan0
+printf '%s|%s|%s|%s' "$now_gateway" "$now_nameserver" "$now_ssid" "$now_psk"`;
+			const r2 = spawnSync('busybox', ['sh', '-c', script2], { encoding: 'utf8' });
+			check('net_read_invalidate forces fresh route, resolv, and wpa_supplicant readings',
+				r2.status === 0 && r2.stdout === '10.0.0.254|1.0.0.1|NewNet|fedcba9876543210',
+				`rc=${r2.status} out=${JSON.stringify(r2.stdout)} err=${JSON.stringify(r2.stderr)}`);
+		}
+		fs.rmSync(tmp, { recursive: true, force: true });
+	}
+}
+
+group('adapter_scan cache invalidates when a module is added in a nested directory');
+{
+	const as = lift(fs.readFileSync(PAGE, 'utf8'), 'adapter_scan');
+	check('adapter_scan is found in network.cgi', as !== null);
+	if (as) {
+		const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'adapter-scan-'));
+		const modExtra = path.join(tmp, 'modules', '4.4.302', 'extra');
+		const wlDir = path.join(tmp, 'wireless');
+		const cacheDir = path.join(tmp, 'webui');
+		fs.mkdirSync(modExtra, { recursive: true });
+		fs.mkdirSync(wlDir, { recursive: true });
+		fs.mkdirSync(cacheDir, { recursive: true });
+		fs.writeFileSync(path.join(modExtra, 'drv1.ko'), '');
+		fs.writeFileSync(path.join(wlDir, 'usb'),
+			'if [ "$1" = "drv1-usb" ]; then\n\tmodprobe drv1\nfi\nif [ "$1" = "drv2-usb" ]; then\n\tmodprobe drv2\nfi\n');
+		const osr = path.join(tmp, 'os-release');
+		const cgi = path.join(tmp, 'network.cgi');
+		fs.writeFileSync(osr, '');
+		fs.writeFileSync(cgi, '');
+		const patched = as
+			.replaceAll('/tmp/webui/adapters.cache', path.join(cacheDir, 'adapters.cache'))
+			.replaceAll('/tmp/webui', cacheDir)
+			.replaceAll('/lib/modules', path.join(tmp, 'modules'))
+			.replaceAll('/etc/wireless', wlDir)
+			.replaceAll('/etc/os-release', osr)
+			.replaceAll('/var/www/cgi-bin/network.cgi', cgi);
+		const runScan = () => spawnSync('busybox', ['sh', '-c',
+			`soc=ak3918ev200\nadapter_cache=""\n${patched}\nadapter_scan\nprintf '%s' "$adapter_cache"`],
+			{ encoding: 'utf8' });
+		const r1 = runScan();
+		check('first scan populates cache with drv1 only',
+			r1.status === 0 && r1.stdout.includes('drv1-usb') && !r1.stdout.includes('drv2-usb'),
+			`rc=${r1.status} out=${JSON.stringify(r1.stdout)}`);
+		// Age cache 10s back while leaving top /lib/modules older, then drop drv2.ko into nested extra/.
+		const past = Date.now() / 1000 - 10;
+		const older = past - 10;
+		fs.utimesSync(path.join(tmp, 'modules'), older, older);
+		fs.utimesSync(osr, older, older);
+		fs.utimesSync(cgi, older, older);
+		fs.utimesSync(wlDir, older, older);
+		fs.utimesSync(path.join(wlDir, 'usb'), older, older);
+		fs.utimesSync(path.join(cacheDir, 'adapters.cache'), past, past);
+		fs.writeFileSync(path.join(modExtra, 'drv2.ko'), '');
+		const r2 = runScan();
+		check('adding drv2.ko under modules/<kver>/extra invalidates adapters.cache',
+			r2.status === 0 && r2.stdout.includes('drv1-usb') && r2.stdout.includes('drv2-usb'),
+			`rc=${r2.status} out=${JSON.stringify(r2.stdout)}`);
 		fs.rmSync(tmp, { recursive: true, force: true });
 	}
 }
