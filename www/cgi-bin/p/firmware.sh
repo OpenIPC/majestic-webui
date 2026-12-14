@@ -68,7 +68,7 @@ fw_latest_build() {
 	command -v sysupgrade >/dev/null 2>&1 || return 0
 	find /tmp -maxdepth 1 -name 'fw-builds.*' -mmin +1 -exec rm -f {} + 2>/dev/null
 	out=$(mktemp /tmp/fw-builds.XXXXXX 2>/dev/null) || return 0
-	timeout 15 sysupgrade --list-builds >"$out" 2>/dev/null
+	timeout 15 sysupgrade --list-builds=1 >"$out" 2>/dev/null
 	grep -Eo '[A-Za-z0-9._]+-[0-9]{8}-[0-9a-f]+' "$out" | head -1
 	rm -f "$out"
 }
@@ -111,4 +111,27 @@ fw_newer() {
 	else
 		echo null
 	fi
+}
+
+# fw_latest_json <installed> <latest> <latestSha> <newer>   JSON answer shared by j/fw-latest.cgi and update.cgi
+fw_latest_json() {
+	printf '{"installed":"%s","latest":"%s","latestSha":"%s","newer":%s}' \
+		"$1" "$2" "$3" "$4"
+}
+
+# fw_latest_cache_write <cache> <installed> <latest> <latestSha> <newer>
+# Builds the shared JSON answer, stores it atomically at <cache> via mktemp+mv,
+# and prints the JSON body to stdout. Caller holds <cache>.busy.
+fw_latest_cache_write() {
+	local cache="$1" body tmp
+	body=$(fw_latest_json "$2" "$3" "$4" "$5")
+	tmp=$(mktemp "${cache%/*}/fw-latest.XXXXXX" 2>/dev/null)
+	if [ -n "$tmp" ]; then
+		if printf '%s' "$body" > "$tmp" 2>/dev/null; then
+			mv -f "$tmp" "$cache" 2>/dev/null || rm -f "$tmp" 2>/dev/null
+		else
+			rm -f "$tmp" 2>/dev/null
+		fi
+	fi
+	printf '%s' "$body"
 }

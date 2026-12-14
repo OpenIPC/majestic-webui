@@ -22,8 +22,10 @@
 # through the same updater, so the two cannot disagree.
 #
 # CACHED because `sysupgrade --list-builds` fetches a manifest over the network
-# and the notice is on every page. The cache is a plain file with an mtime TTL;
-# a stale one is refreshed by whichever request notices first.
+# and the notice is on every page. The cache is a plain file with an mtime TTL,
+# written through p/firmware.sh's fw_latest_cache_write by both this endpoint
+# (when a stale cache is noticed) and update.cgi (after a live offer check),
+# serialised by the same .busy lock.
 
 CACHE=/tmp/fw-latest.json
 # Held while a check runs. See the lock below.
@@ -108,7 +110,7 @@ fi
 # two checks once, each still bounded by its 15 seconds.
 unsure() {
     json_hdr
-    printf '{"installed":"%s","latest":"","latestSha":"","newer":null}' "$installed"
+    fw_latest_json "$installed" "" "" null
     exit 0
 }
 if ! mkdir "$BUSY" 2>/dev/null; then
@@ -122,26 +124,18 @@ latest=$(fw_latest_build)
 latest_sha=$(fw_build_sha "$latest")
 newer=$(fw_newer "$inst_ver" "$latest")
 
-body=$(printf '{"installed":"%s","latest":"%s","latestSha":"%s","newer":%s}' \
-        "$installed" "$latest" "$latest_sha" "$newer")
-
 # Every answer is cached, for the time its kind is trusted (see the TTLs
 # above). Which kind it is turns on whether both revisions were read, not on
 # whether `newer` came out null: a camera running a build later than the newest
 # published gets null on every ask, and that is a settled answer, held as long
 # as a no.
 #
-# Written to a private name and renamed into place, because the notice is on
-# every page and these requests overlap: `> "$CACHE"` truncates the file first
-# and fills it after, so a reader arriving between the two gets an empty or
-# partial body, and the mtime the truncation just set makes it look fresh.
-# rename is atomic, so a reader sees either the old answer or the new one.
-tmp="$CACHE.$$"
-if printf '%s' "$body" > "$tmp" 2>/dev/null; then
-    mv -f "$tmp" "$CACHE" 2>/dev/null || rm -f "$tmp" 2>/dev/null
-else
-    rm -f "$tmp" 2>/dev/null
-fi
+# fw_latest_cache_write writes to a private temp file and renames into place,
+# because the notice is on every page and these requests overlap: `> "$CACHE"`
+# truncates first and fills after, so a reader arriving between the two gets an
+# empty or partial body, and the mtime the truncation just set makes it look
+# fresh. rename is atomic, so a reader sees either the old answer or the new.
+body=$(fw_latest_cache_write "$CACHE" "$installed" "$latest" "$latest_sha" "$newer")
 rmdir "$BUSY" 2>/dev/null
 
 json_hdr

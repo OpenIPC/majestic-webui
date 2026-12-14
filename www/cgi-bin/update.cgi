@@ -183,8 +183,10 @@
 		fw_state="offline"
 		fw_sev="info"
 		if [ -z "$network_gateway" ]; then fw_why="noroute"; else fw_why="nocheck"; fi
+		_fw_cache_newer="null"
 	else
 		fw_cmp=$(fw_newer "$fw_build" "$ver")
+		_fw_cache_newer="$fw_cmp"
 		if [ "$fw_cmp" = false ]; then
 			fw_state="current"; fw_cmp=""
 			fw_sev="ok"
@@ -195,6 +197,15 @@
 			fw_state="available"; fw_cmp="unknown"
 			fw_sev="info"
 			if [ -n "$inst_sha" ] && [ -n "$latest_sha" ]; then fw_why="notlater"; else fw_why="noid"; fi
+		fi
+	fi
+	if [ -n "$fw_part" ] && [ -z "$fw_active" ]; then
+		# Keep j/fw-latest.cgi's cache in step with this live offer check (settled or failed),
+		# taking its .busy lock so an in-flight background check cannot race or overwrite us.
+		_fw_cache=/tmp/fw-latest.json
+		if mkdir "$_fw_cache.busy" 2>/dev/null; then
+			fw_latest_cache_write "$_fw_cache" "$inst_sha" "$ver" "$latest_sha" "$_fw_cache_newer" >/dev/null
+			rmdir "$_fw_cache.busy" 2>/dev/null
 		fi
 	fi
 
