@@ -97,7 +97,8 @@ Pragma: no-cache
 					     the SD Card entry below — a camera with no card cannot
 					     record, so the page would only ever show its empty state.
 					     Any MMC disk, not just mmcblk0 (has_mmc_card). -->
-					<% if has_mmc_card; then %>
+					<% _has_mmc=""; has_mmc_card && _has_mmc=1
+					if [ -n "$_has_mmc" ]; then %>
 						<li class="nav-item"><a class="nav-link" href="recordings.cgi"><% page_label recordings %></a></li>
 					<% fi %>
 					<li class="nav-item dropdown">
@@ -174,7 +175,7 @@ Pragma: no-cache
 							<li><a class="dropdown-item" href="logs.cgi"><% page_label logs %></a></li>
 							<li><a class="dropdown-item" href="console.cgi"><% page_label console %></a></li>
 							<li><a class="dropdown-item" href="files.cgi"><% page_label files %></a></li>
-							<% if has_mmc_card; then %>
+							<% if [ -n "$_has_mmc" ]; then %>
 								<li><a class="dropdown-item" href="sdcard.cgi"><% page_label sdcard %></a></li>
 							<% fi %>
 						</ul>
