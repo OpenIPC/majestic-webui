@@ -246,7 +246,7 @@
 	// a string, '' for a camera with no driver, or null for one that could
 	// not be asked. Left out, the pins alone decide, as they did before a
 	// motor chip could move the filter.
-	function diagnose(nm, sample, track, pic, tested, caps) {
+	function diagnose(nm, sample, track, pic, tested, caps, opts) {
 		nm = nm || {};
 		track = track || {};
 		const out = [];
@@ -554,16 +554,25 @@
 			// automatic value at all — swapping silence for a confident wrong
 			// account of somebody's configuration, which is the fault this
 			// finding exists to end rather than to join.
-			const AUTO_KEYS = ['autoNightGain', 'autoDayGain',
-				'autoNightDelay', 'autoDayDelay'];
+			// The two delays are the sensor's as well on a majestic whose schema
+			// says so (sensorDwell(); OpenIPC/majestic#447): it waits them out
+			// before the mode follows it, so they are not among what it leaves
+			// unused. Only a schema that says the opposite puts them back here;
+			// with no schema to ask, nothing is claimed about them.
+			const pinDwell = ((opts || {}).dwell || {}).pin;
+			const delaysIgnored = pinDwell === false;
+			const AUTO_KEYS = ['autoNightGain', 'autoDayGain'].concat(
+				delaysIgnored ? ['autoNightDelay', 'autoDayDelay'] : []);
 			const autoSet = AUTO_KEYS.some((k) => has(nm[k]));
 			const thrSet = has(nm.minThreshold) && has(nm.maxThreshold);
 			const shadowed = [];
-			if (autoSet) shadowed.push('the automatic gain multiples and delays');
+			if (autoSet) shadowed.push(delaysIgnored
+				? 'the automatic gain multiples and delays'
+				: 'the automatic gain multiples');
 			if (thrSet) shadowed.push('the day and night thresholds');
-			// Severity follows intent, not presence. The day gain multiple and
-			// both automatic delays ship with defaults and are seeded on every
-			// camera, so finding them set says nothing about what anyone meant;
+			// Severity follows intent, not presence. The day gain multiple ships
+			// with a default and is seeded on every camera, so finding it set
+			// says nothing about what anyone meant;
 			// a night gain multiple, or a threshold pair, is somebody having
 			// typed something. The row notes mark every ignored control either
 			// way — this only decides how loudly the section says it.
@@ -577,7 +586,8 @@
 						'before anything else here does. ' +
 						'That leaves ' + shadowed.join(' and ') +
 						' set but ignored' +
-						(autoSet ? ', which is why no countdown appears' : '') +
+						(autoSet && delaysIgnored
+							? ', which is why no countdown appears' : '') +
 						'. Clearing the daylight sensor pin on the wiring ' +
 						'map hands day/night back to the settings here.',
 					fix: 'nightMode',
@@ -1587,7 +1597,53 @@
 			(p.wait > 0 ? '; it looks again in ' + inWord(p.wait) : '') + '.';
 	}
 
-	function monitorView(nm, v, ageS) {
+	// Whether a light sensor of this kind waits out autoNightDelay and
+	// autoDayDelay before the mode follows it, as majestic's own schema says:
+	// the delays' x-requires lists the sensor as one of the things that puts
+	// them in use (true), or says they are unused while it is set (false). A
+	// page with no schema to ask gets null, and says nothing either way.
+	// `field` is the sensor's key: lightSensorPin, or adcReadout for the ADC.
+	// The pin waits them out from OpenIPC/majestic#447, the ADC from
+	// OpenIPC/majestic#436; an older majestic's schema says otherwise, and
+	// the WebUI can be installed over one (updatewebui).
+	function sensorDwell(schema, field) {
+		const nmProps = ((((schema || {}).properties || {}).nightMode || {})
+			.properties) || {};
+		const req = (nmProps.autoNightDelay || {})['x-requires'];
+		if (!req || !Array.isArray(req.all)) return null;
+		const path = 'nightMode.' + field;
+		let named = false;
+		for (const c of req.all) {
+			if (!c) continue;
+			if (c.field === path && c.unset !== false) return false;
+			if (Array.isArray(c.any) && c.any.some((x) => x && x.field === path))
+				named = true;
+		}
+		return named;
+	}
+
+	// A delay as majestic takes it: whole seconds, 5 to 600. Unset is the
+	// default; anything else is no number to print.
+	function delayS(v, dflt) {
+		if (v === null || v === undefined || v === '') return dflt;
+		if (typeof v !== 'number' && typeof v !== 'string') return null;
+		const n = Number(v);
+		return Number.isInteger(n) && n >= 5 && n <= 600 ? n : null;
+	}
+
+	// What a light sensor waits out before the mode follows it, on the pin
+	// and the ADC alike: the automatic mode's two delays, at majestic's
+	// defaults when unset. Empty when either is not a delay majestic takes.
+	function dwellNote(nm) {
+		const n = delayS(nm.autoNightDelay, 15), d = delayS(nm.autoDayDelay, 60);
+		if (n === null || d === null) return '';
+		return 'It switches once the sensor has pointed the other way for ' +
+			n + ' s into night or ' + d + ' s back to day; a change shorter ' +
+			'than that does not switch it. ';
+	}
+
+	function monitorView(nm, v, ageS, opts) {
+		const dwell = (opts || {}).dwell || {};
 		nm = nm || {};
 		if (!v) return null;
 		const src = ('night_mode_source' in v) ? v.night_mode_source : null;
@@ -1798,7 +1854,8 @@
 		if (src === 1 || (src === null && has(nm.lightSensorPin))) {
 			return say('sensor', modeWord + 'The daylight sensor decides. It ' +
 				'reports light or dark and nothing in between, so there is no ' +
-				'reading to plot here.' + lampNote);
+				'reading to plot here.' +
+				(dwell.pin === true ? ' ' + dwellNote(nm).trim() : '') + lampNote);
 		}
 		if (src === 3) {
 			const lo = pin(nm.minThreshold), hi = pin(nm.maxThreshold);
@@ -1825,9 +1882,10 @@
 				marks.push({ v: hi, color: bright ? DAY : NIGHT,
 					label: bright ? 'day' : 'night', side: 'above' });
 			}
-			// Same period and same absent countdown as the gain pair: one
-			// comparison per check, no dwell to serve out. majestic floors an
-			// unset or zero one at 5 s, so this is the number in force.
+			// Checked at the same period as the gain pair; whether it then
+			// waits out the automatic mode's delays is the schema's to say
+			// (sensorDwell()). majestic floors an unset or zero period at 5 s,
+			// so this is the number in force.
 			const period = pin(nm.monitorDelay);
 			const everyS = period > 0 ? period : 5;
 			// 0 is a real darkness reading on this pad — the pad that prompted
@@ -1856,8 +1914,13 @@
 							+ 'threshold and day again above the upper one. '
 						: 'It reads low in daylight, so day is below the lower '
 							+ 'threshold and night above the upper one. ') +
-					'It switches on the first check past one, every ' +
-					everyS + ' s — so there is no countdown.' +
+					(dwell.adc === true
+						? 'It is checked every ' + everyS + ' s. ' +
+							dwellNote(nm).trim()
+						: dwell.adc === false
+							? 'It switches on the first check past one, every ' +
+								everyS + ' s — so there is no countdown.'
+							: 'It is checked every ' + everyS + ' s.') +
 					(raw === null
 						? ' Nothing has come back from the pad yet, so there is '
 							+ 'nothing to plot.'
@@ -1892,7 +1955,7 @@
 		wiringKey: wiringKey, settledBy: settledBy, follows: follows,
 		mode: mode, unfittedOffer: unfittedOffer,
 		motorDriven: motorDriven, motorLine: motorLine,
-		projector: projector,
+		projector: projector, sensorDwell: sensorDwell,
 		stats: stats, irLook: irLook, colourLook: colourLook,
 		look: look, lookAt: lookAt,
 		verdict: verdict, probe: probe, snapshot: snapshot, refusal: refusal,

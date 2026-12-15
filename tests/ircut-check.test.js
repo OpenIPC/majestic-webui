@@ -1259,6 +1259,33 @@ function runRest() {
 			gpio.chart === false && gpio.value === null && !gpio.marks.length);
 		check('and says which way the sensor is pointing',
 			/^Day\. The daylight sensor decides/.test(gpio.line), gpio.line);
+		// It waits out the delays before the mode follows it -- where this
+		// camera's majestic says it does -- and says how long, at the
+		// configured values or majestic's defaults.
+		const DW = { dwell: { pin: true, adc: true } };
+		const pinView = (nm, opts) => ic.monitorView(
+			Object.assign({ lightMonitor: true, lightSensorPin: 66 }, nm),
+			{ night_mode_source: 1, night_enabled: 0 }, 0, opts).line;
+		check('the sensor line names the delays it waits out',
+			/15 s into night or 60 s back to day/.test(pinView({}, DW)), pinView({}, DW));
+		check('...at the configured values when they are set',
+			/8 s into night or 12 s back to day/.test(
+				pinView({ autoNightDelay: 8, autoDayDelay: 12 }, DW)));
+		check('...and does not promise more than the delay',
+			/shorter than that does not switch it/.test(pinView({}, DW)) &&
+			!/headlight/.test(pinView({}, DW)));
+		// An older majestic ignores the delays under a pin, and with no schema
+		// to ask nothing is known: neither prints a wait.
+		check('no wait on a majestic that ignores the delays under a pin',
+			!/ s into night/.test(pinView({}, { dwell: { pin: false } })));
+		check('no wait when there is no schema to ask',
+			!/ s into night/.test(pinView({})));
+		// Delays majestic would not take are no numbers to print.
+		['-5', 2.5, 'x', 9999, Infinity, true].forEach((bad) => {
+			check('no wait printed for a delay of ' + String(bad),
+				!/ s into night/.test(pinView({ autoNightDelay: bad }, DW)),
+				pinView({ autoNightDelay: bad }, DW));
+		});
 		// The ADC reading is published now, so this source charts like the
 		// gain pair rather than apologising for having nothing. It must chart
 		// ITS OWN gauge: isp_again is in view on the same camera and is a
@@ -1326,10 +1353,24 @@ function runRest() {
 		check('...and the sentence reverses with it',
 			/reads high in daylight, so night is below the lower threshold/
 				.test(adcHi.line), adcHi.line);
-		// Same mechanism as the gain pair: one comparison per check and no
-		// dwell, at the camera's floor of five where nothing is configured.
-		check('the ADC line says there is no countdown either',
-			/every 5 s/.test(adc.line) && /no countdown/.test(adc.line), adc.line);
+		// Checked like the gain pair, at the camera's floor of five where
+		// nothing is configured, but switched only after the automatic mode's
+		// delays (OpenIPC/majestic#436): there is a countdown here now.
+		const adcAs = (opts) => ic.monitorView(
+			{ lightMonitor: true, minThreshold: 100, maxThreshold: 400 },
+			{ night_mode_source: 3, night_adc_raw: 271 }, 0, opts).line;
+		const adcNew = adcAs({ dwell: { adc: true } });
+		check('the ADC line names the check period and the delays',
+			/every 5 s/.test(adcNew) && /15 s into night or 60 s back to day/
+				.test(adcNew) && !/no countdown/.test(adcNew), adcNew);
+		// A majestic from before the ADC kept the delays switches on the
+		// first check, and its schema says so; with no schema, the period
+		// alone.
+		check('...an older one says there is no countdown',
+			/no countdown/.test(adcAs({ dwell: { adc: false } })));
+		check('...and with nothing to ask, only the period',
+			/every 5 s/.test(adc.line) && !/countdown|into night/.test(adc.line),
+			adc.line);
 		check('...at the configured interval when there is one',
 			/every 30 s/.test(ic.monitorView(
 				{ lightMonitor: true, minThreshold: 100, maxThreshold: 400,
@@ -1677,8 +1718,20 @@ function runRest() {
 			!said(both, 2));
 		check('a wired sensor winning over both is named as the sensor',
 			/daylight sensor is wired/.test(said(both, 1).detail));
-		check('and it says why the countdown is missing',
-			/no countdown appears/.test(said(both, 1).detail));
+		// The delays are the sensor's own too now (OpenIPC/majestic#447): it
+		// waits them out, so they are neither named as ignored nor blamed for
+		// a missing countdown.
+		// A majestic whose schema says the pin ignores the delays gets them
+		// named again, and the countdown explained.
+		const saidOld = ic.diagnose(both, { night: 0, ircut: 0, src: 1 },
+			{ flips: 0, conflictS: 0 }, null, null, null, { dwell: { pin: false } })
+			.filter(x => x.id === 'mech-shadowed')[0];
+		check('an older majestic still has the delays named as ignored',
+			/gain multiples and delays/.test(saidOld.detail) &&
+			/no countdown appears/.test(saidOld.detail), saidOld.detail);
+		check('the delays are not named as ignored under a sensor',
+			!/delays/.test(said(both, 1).detail) &&
+			!/countdown/.test(said(both, 1).detail), said(both, 1).detail);
 		// The rows this names move on and off the page with the Legacy switch,
 		// so it must not claim where they are. "below" outlived the layout it
 		// described.
@@ -1717,7 +1770,7 @@ function runRest() {
 		check('under the ADC a threshold pair alone is not reported as ignored',
 			!said(thrOnly, 3));
 		check('both shadowed sets are named together',
-			/gain multiples and delays and the day and night thresholds/
+			/gain multiples and the day and night thresholds/
 				.test(said(both, 1).detail.replace(/\s+/g, ' ')),
 			said(both, 1).detail);
 		// The day gain multiple and both delays ship with defaults and are
@@ -2221,4 +2274,31 @@ function runRest() {
 			done();
 		});
 	}
+}
+
+// What majestic's schema says about the delays and each light sensor.
+{
+	const ic = require('../www/a/ircut-check.js');
+	const schemaWith = (all) => ({ properties: { nightMode: { properties: {
+		autoNightDelay: { 'x-requires': { all: all } } } } } });
+	// Current majestic: a set pin, and the ADC on, each satisfy a clause.
+	const now = schemaWith([
+		{ any: [{ field: 'nightMode.minThreshold', unset: true },
+			{ field: 'nightMode.adcReadout', equals: 'true' },
+			{ field: 'nightMode.lightSensorPin', unset: false }] },
+	]);
+	// Before OpenIPC/majestic#447: the pin had to be unset.
+	const old = schemaWith([
+		{ field: 'nightMode.lightSensorPin', message: 'pin outranks' },
+		{ any: [{ field: 'nightMode.minThreshold', unset: true },
+			{ field: 'nightMode.adcReadout', equals: 'true' }] },
+	]);
+	const ok = (name, cond) => { if (!cond) { console.log('  FAIL ' + name); process.exitCode = 1; } else console.log('  ok   ' + name); };
+	console.log('sensorDwell: what the schema says about the delays');
+	ok('current majestic: the pin keeps the delays', ic.sensorDwell(now, 'lightSensorPin') === true);
+	ok('current majestic: the ADC keeps them', ic.sensorDwell(now, 'adcReadout') === true);
+	ok('older majestic: not the pin', ic.sensorDwell(old, 'lightSensorPin') === false);
+	ok('older majestic: still the ADC', ic.sensorDwell(old, 'adcReadout') === true);
+	ok('no schema: unknown', ic.sensorDwell(null, 'lightSensorPin') === null);
+	ok('no x-requires: unknown', ic.sensorDwell({ properties: {} }, 'adcReadout') === null);
 }
