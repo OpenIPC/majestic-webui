@@ -157,7 +157,11 @@ window.MajesticPreview = (function () {
 			// under the controls" is a z-order this file owns, and a caller that
 			// had to guess it would guess it differently each time.
 			'<div class="mj-pv-overlay"></div>' +
-			'<p class="mj-pv-alert" hidden></p>' +
+			// The reason, and a way to try again. Pressing the selected channel
+			// does that too, but a camera with only Main shows no channel
+			// picker to press (#804).
+			'<p class="mj-pv-alert" hidden><span class="mj-pv-alert-why"></span><br>' +
+			'<button type="button" class="btn btn-sm btn-outline-secondary mj-pv-retry">Try again</button></p>' +
 			// The served-channel message: a dismissible toast over a picture that
 			// IS playing, so distinct from the centred no-picture alert above it.
 			// It borrows the adaptation toast's glass; a click anywhere on it
@@ -172,6 +176,8 @@ window.MajesticPreview = (function () {
 		const overlay = stage.querySelector('.mj-pv-overlay');
 		const tapPlay = stage.querySelector('.mj-pv-tap');
 		const alertEl = stage.querySelector('.mj-pv-alert');
+		const alertWhy = stage.querySelector('.mj-pv-alert-why');
+		const retryBtn = stage.querySelector('.mj-pv-retry');
 		const servedEl = stage.querySelector('.mj-pv-msg');
 		const servedWhy = stage.querySelector('.mj-pv-msg-why');
 		const bar = stage.querySelector('.mj-pv-bar');
@@ -365,7 +371,7 @@ window.MajesticPreview = (function () {
 		}
 		function showAlert(why) {
 			hideTapPlay();
-			alertEl.textContent = alertText(why);
+			alertWhy.textContent = alertText(why);
 			alertEl.hidden = false;
 		}
 		function hideAlert() { alertEl.hidden = true; }
@@ -657,9 +663,9 @@ window.MajesticPreview = (function () {
 		// keyboard-reachable. The names and ids carry `id` (this stage's) so a
 		// second stage on the same page is a second radio group rather than a
 		// continuation of the first one.
-		let s0 = null, s1 = null;
+		let s0 = null, s1 = null, seg = null;
 		if (opts.picker !== false) {
-			const seg = el('span', 'mj-hud mj-seg');
+			seg = el('span', 'mj-hud mj-seg');
 			seg.setAttribute('role', 'group');
 			seg.setAttribute('aria-label', 'Stream');
 			seg.innerHTML =
@@ -667,6 +673,8 @@ window.MajesticPreview = (function () {
 				'<label class="mj-seg-lbl" for="' + id + '-s0">Main</label>' +
 				'<input type="radio" class="mj-seg-in" name="' + id + '-stream" id="' + id + '-s1" autocomplete="off">' +
 				'<label class="mj-seg-lbl" for="' + id + '-s1"' + (subAvailable ? '' : ' hidden') + '>Sub</label>';
+			// The group goes with the Sub label: Main alone is not a choice (#804).
+			seg.hidden = !subAvailable;
 			bar.appendChild(seg);
 			s0 = seg.querySelector('#' + id + '-s0');
 			s1 = seg.querySelector('#' + id + '-s1');
@@ -693,6 +701,13 @@ window.MajesticPreview = (function () {
 		}
 
 		bar.appendChild(end);
+
+		// The alert's own retry: the press of the channel already selected,
+		// without making that channel the viewer's choice — nobody picked it
+		// by asking for the picture again.
+		retryBtn.addEventListener('click', () => {
+			if (exhausted) goToStream(stream);
+		});
 
 		if (opts.snapshot !== false) {
 			const b = el('button', 'mj-hud-ico mj-glass');
@@ -844,6 +859,7 @@ window.MajesticPreview = (function () {
 				s1.disabled = !subAvailable;
 				const lbl = bar.querySelector('label[for="' + id + '-s1"]');
 				if (lbl) lbl.hidden = !subAvailable;
+				seg.hidden = !subAvailable;
 				// A channel that has just gone away cannot stay selected: the
 				// socket subscribes to whatever number it is handed and then
 				// delivers nothing, which reads as a dead camera. The reverse is

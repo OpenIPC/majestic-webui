@@ -152,6 +152,9 @@ printf '%s' \
 			     failed, and telling someone to switch on what is already on is
 			     how a page loses their trust. -->
 			<a id="mj-note-act" href="camera.cgi?tab=jpeg">Enable JPEG</a> for an MJPEG fallback.
+			<!-- Pressing the selected channel retries too, but a camera with
+			     only Main has no channel picker to press (#804). -->
+			<button type="button" id="mj-note-retry" class="btn btn-sm btn-outline-secondary">Try again</button>
 		</p>
 		<!-- The other half of "there is nothing to see", and the one #mj-note
 		     cannot reach: a camera on the wrong sensor driver PLAYS, so the
@@ -394,7 +397,12 @@ printf '%s' \
 			<span class="mj-hud mj-seg" role="group" aria-label="Source"
 				id="mj-source" hidden></span>
 
-			<span class="mj-hud mj-seg" role="group" aria-label="Stream">
+			<!-- Hidden until preview-page.js finds a second stream, for the
+			     reason #mj-source is: a camera with only Main has nothing to
+			     choose, and a group holding one button is a control that does
+			     nothing (#804). -->
+			<span class="mj-hud mj-seg" role="group" aria-label="Stream"
+				id="mj-stream" hidden>
 				<input type="radio" class="mj-seg-in" name="mj-stream" id="mj-stream-0" autocomplete="off" checked>
 				<label class="mj-seg-lbl" for="mj-stream-0">Main</label>
 				<!-- Both start disabled, not merely label-hidden: the input is a

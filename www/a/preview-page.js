@@ -136,6 +136,10 @@
 		const subOk = mjGet(cfg, 'video1.enabled') === true;
 		subAvailable = subOk;
 		if ($('#mj-sub')) $('#mj-sub').hidden = !subOk;
+		if (streamGrp) streamGrp.hidden = !subOk;
+		// Same reason as the settings panel: the label is what gets hidden, and
+		// the radio behind it stays in the tab order, so without this the
+		// keyboard can pick a stream the camera does not have.
 		if (s1) s1.disabled = !subOk;
 		if (autoLbl) autoLbl.hidden = !subOk;
 		if (autoCtl) {
@@ -151,6 +155,13 @@
 				stream = wantSubtype = 0;
 			}
 		}
+		// What the configuration says is about the on-board channels; what the
+		// source list says is about the source on screen. Where that list has
+		// already landed it is the better answer, and this one must not
+		// overwrite it — a USB source with one stream would otherwise get a
+		// Sub button back from the on-board video1. It returns at once when
+		// there is no list yet, leaving the configuration's answer standing.
+		syncStreamControls();
 		// "WxH" per channel. Auto compares areas, so parse once. The same
 		// tolerant grammar as mj-settings' parseWH — that page accepts and
 		// persists "1920 X 1080", and a size the preview refused to read
@@ -161,10 +172,6 @@
 			return m ? { w: +m[1], h: +m[2] } : null;
 		});
 		autoApply();
-		// Same reason as the settings panel: the label is what gets hidden, and
-		// the radio behind it stays in the tab order, so without this the
-		// keyboard can pick a stream the camera does not have.
-		if (s1) s1.disabled = !subOk;
 		// The configured frame rates, which are what the chip shows on MSE —
 		// that player measures nothing.
 		cfgFps = [+mjGet(cfg, 'video0.fps') || 0, +mjGet(cfg, 'video1.fps') || 0];
@@ -583,6 +590,9 @@
 	const TRANSPORT_TITLE = transportLbl ? transportLbl.title : '';
 
 	const s0 = $('#mj-stream-0'), s1 = $('#mj-stream-1');
+	// The whole Main/Sub/Auto group, shown only where Sub is: Main alone is
+	// not a choice (#804).
+	const streamGrp = $('#mj-stream');
 	const autoCtl = $('#mj-stream-auto'), autoLbl = $('#mj-auto');
 
 	// Which transport to try, and the memory behind it, both live in
@@ -2140,6 +2150,7 @@
 		if (s1) s1.disabled = !has(1);
 		const subOk = has(1) && has(0);
 		if ($('#mj-sub')) $('#mj-sub').hidden = !has(1);
+		if (streamGrp) streamGrp.hidden = !has(1);
 		if (autoLbl) autoLbl.hidden = !subOk;
 		if (autoCtl) autoCtl.disabled = !subOk;
 		// A source with nothing but MJPEG has no channel to choose, and Auto
@@ -2316,6 +2327,15 @@
 			if (fellBack) retryFromFallback();
 			else attachPlayer(startingRung());
 		});
+	});
+
+	// The note's own retry: what pressing the selected channel does out of the
+	// note, for a camera with only Main, whose channel picker is not shown
+	// (#804). It leaves the remembered choice alone — asking for the picture
+	// again is not choosing a channel.
+	const noteRetry = $('#mj-note-retry');
+	if (noteRetry) noteRetry.addEventListener('click', () => {
+		if (fellBack) retryFromFallback();
 	});
 
 	// Dismissing whatever is in the stage message slot. A click anywhere counts —

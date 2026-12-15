@@ -323,6 +323,23 @@ function ui(rec) {
 		check('and the alert is cleared', ui(rec).alert.hidden === true);
 	}
 
+	group('a Main-only stage retries from its alert, with no picker to press (#804)');
+	{
+		const env = load({ preferred: 'mse', config: { video0: { codec: 'h264' } } });
+		const rec = env.mount();
+		check('the stream group is hidden', rec.h.stage.querySelector('.mj-seg').hidden === true);
+		env.made[0].say('mjpeg', 'unreachable');
+		check('the alert is shown', ui(rec).alert.hidden === false);
+		const before = env.made.length;
+		rec.h.stage.querySelector('.mj-pv-retry').fire('click');
+		check('Try again restarts the chain', env.made.length === before + 1,
+			env.made.length + '');
+		check('and the alert is cleared', ui(rec).alert.hidden === true);
+		const again = env.made.length;
+		rec.h.stage.querySelector('.mj-pv-retry').fire('click');
+		check('a press with a picture on does nothing', env.made.length === again);
+	}
+
 	group('the software ladder runs five deep through the component, then the alert');
 	{
 		const env = load({ preferred: 'mse', wasmOk: true, config: { video0: { codec: 'h265' } } });
@@ -557,10 +574,19 @@ function ui(rec) {
 		const rec = env.mount();
 		const u = ui(rec);
 		check('the Sub radio is enabled while the substream exists', u.radios[1].disabled === false);
+		const seg = rec.h.stage.querySelector('.mj-seg');
+		check('and the stream group is shown', seg.hidden === false);
 		check('and the picture is on Sub', rec.h.stream() === 1, rec.h.stream() + '');
 		cfg.config.video1.enabled = false;
 		rec.h.syncConfig();
 		check('the Sub radio is disabled once it is gone', u.radios[1].disabled === true);
+		// Main alone is not a choice (#804).
+		check('and the stream group is hidden with it', seg.hidden === true);
+		cfg.config.video1.enabled = true;
+		rec.h.syncConfig();
+		check('a substream coming back shows the group again', seg.hidden === false);
+		cfg.config.video1.enabled = false;
+		rec.h.syncConfig();
 		check('and the picture moved to Main', rec.h.stream() === 0, rec.h.stream() + '');
 		// And the live player was actually resubscribed, not just the radio —
 		// a vanished substream that only updated the control would leave the
