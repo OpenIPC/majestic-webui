@@ -136,6 +136,7 @@
 		const subOk = mjGet(cfg, 'video1.enabled') === true;
 		subAvailable = subOk;
 		if ($('#mj-sub')) $('#mj-sub').hidden = !subOk;
+		if (streamGrp) streamGrp.hidden = !subOk;
 		if (s1) s1.disabled = !subOk;
 		if (autoLbl) autoLbl.hidden = !subOk;
 		if (autoCtl) {
@@ -583,6 +584,9 @@
 	const TRANSPORT_TITLE = transportLbl ? transportLbl.title : '';
 
 	const s0 = $('#mj-stream-0'), s1 = $('#mj-stream-1');
+	// The whole Main/Sub/Auto group, shown only where Sub is: Main alone is
+	// not a choice (#804).
+	const streamGrp = $('#mj-stream');
 	const autoCtl = $('#mj-stream-auto'), autoLbl = $('#mj-auto');
 
 	// Which transport to try, and the memory behind it, both live in
@@ -2140,6 +2144,7 @@
 		if (s1) s1.disabled = !has(1);
 		const subOk = has(1) && has(0);
 		if ($('#mj-sub')) $('#mj-sub').hidden = !has(1);
+		if (streamGrp) streamGrp.hidden = !has(1);
 		if (autoLbl) autoLbl.hidden = !subOk;
 		if (autoCtl) autoCtl.disabled = !subOk;
 		// A source with nothing but MJPEG has no channel to choose, and Auto

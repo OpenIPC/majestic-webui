@@ -657,9 +657,9 @@ window.MajesticPreview = (function () {
 		// keyboard-reachable. The names and ids carry `id` (this stage's) so a
 		// second stage on the same page is a second radio group rather than a
 		// continuation of the first one.
-		let s0 = null, s1 = null;
+		let s0 = null, s1 = null, seg = null;
 		if (opts.picker !== false) {
-			const seg = el('span', 'mj-hud mj-seg');
+			seg = el('span', 'mj-hud mj-seg');
 			seg.setAttribute('role', 'group');
 			seg.setAttribute('aria-label', 'Stream');
 			seg.innerHTML =
@@ -667,6 +667,8 @@ window.MajesticPreview = (function () {
 				'<label class="mj-seg-lbl" for="' + id + '-s0">Main</label>' +
 				'<input type="radio" class="mj-seg-in" name="' + id + '-stream" id="' + id + '-s1" autocomplete="off">' +
 				'<label class="mj-seg-lbl" for="' + id + '-s1"' + (subAvailable ? '' : ' hidden') + '>Sub</label>';
+			// The group goes with the Sub label: Main alone is not a choice (#804).
+			seg.hidden = !subAvailable;
 			bar.appendChild(seg);
 			s0 = seg.querySelector('#' + id + '-s0');
 			s1 = seg.querySelector('#' + id + '-s1');
@@ -844,6 +846,7 @@ window.MajesticPreview = (function () {
 				s1.disabled = !subAvailable;
 				const lbl = bar.querySelector('label[for="' + id + '-s1"]');
 				if (lbl) lbl.hidden = !subAvailable;
+				seg.hidden = !subAvailable;
 				// A channel that has just gone away cannot stay selected: the
 				// socket subscribes to whatever number it is handed and then
 				// delivers nothing, which reads as a dead camera. The reverse is

@@ -23,7 +23,7 @@ const IDS = [
 	'mj-audio-ctl', 'mj-badge',
 	'mj-lightmon', 'mj-mute', 'mj-mute-lbl', 'mj-mute-t', 'mj-note',
 	'mj-note-why', 'mj-stats',
-	'mj-stats-btn', 'mj-stats-ctl', 'mj-stream-0', 'mj-stream-1',
+	'mj-stats-btn', 'mj-stats-ctl', 'mj-stream', 'mj-stream-0', 'mj-stream-1',
 	'mj-stream-auto', 'mj-auto', 'mj-served', 'mj-served-why', 'mj-sub',
 	'mj-talk', 'mj-talk-ctl',
 	'mj-talk-lbl', 'mj-talk-t', 'mj-transport-w', 'mj-transport-m', 'mj-transport-m-lbl', 'mj-transport-ctl',
@@ -46,10 +46,10 @@ function makeEl(id) {
 function load(cfg) {
 	const env = { made: [], els: {}, observed: [] };
 	IDS.forEach((id) => { env.els['#' + id] = makeEl(id); });
-	// As the markup ships them: the Sub and Auto labels start hidden and are
-	// revealed only where a second stream exists; the served-channel message
-	// starts hidden until a mismatch is announced.
-	['mj-sub', 'mj-auto', 'mj-served'].forEach((id) => {
+	// As the markup ships them: the stream group and its Sub and Auto labels
+	// start hidden and are revealed only where a second stream exists; the
+	// served-channel message starts hidden until a mismatch is announced.
+	['mj-stream', 'mj-sub', 'mj-auto', 'mj-served'].forEach((id) => {
 		env.els['#' + id].hidden = true;
 	});
 	// And as the markup ships the inputs: unreachable until the configuration
@@ -224,6 +224,8 @@ const tick = (n) => new Promise((r) => setTimeout(r, n || 60));
 		env.el('mj-stream-auto').fire('change');
 		await tick(1700);
 		check('the control stays hidden', env.el('mj-auto').hidden === true);
+		// Main alone is not a choice, so the whole group stays out (#804).
+		check('and so does the stream group', env.el('mj-stream').hidden === true);
 		check('and it is disabled', env.el('mj-stream-auto').disabled === true);
 		// It was the remembered choice, so it also has to be cleared, or Auto
 		// runs on behind a control nobody can see or unset.
@@ -233,6 +235,14 @@ const tick = (n) => new Promise((r) => setTimeout(r, n || 60));
 			env.el('mj-stream-0').checked === true);
 		check('the player is on Main', env.made[0].opts.stream === 0,
 			'stream=' + env.made[0].opts.stream);
+	}
+
+	group('the stream group is shown where a second stream exists (#804)');
+	{
+		const env = load({ main: '1920x1080', sub: '640x360' });
+		await tick(1700);
+		check('the group is revealed', env.el('mj-stream').hidden === false);
+		check('with its Sub label', env.el('mj-sub').hidden === false);
 	}
 
 	group('following the window is rate limited, and nothing is dropped');

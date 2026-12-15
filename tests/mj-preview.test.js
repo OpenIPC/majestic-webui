@@ -557,10 +557,19 @@ function ui(rec) {
 		const rec = env.mount();
 		const u = ui(rec);
 		check('the Sub radio is enabled while the substream exists', u.radios[1].disabled === false);
+		const seg = rec.h.stage.querySelector('.mj-seg');
+		check('and the stream group is shown', seg.hidden === false);
 		check('and the picture is on Sub', rec.h.stream() === 1, rec.h.stream() + '');
 		cfg.config.video1.enabled = false;
 		rec.h.syncConfig();
 		check('the Sub radio is disabled once it is gone', u.radios[1].disabled === true);
+		// Main alone is not a choice (#804).
+		check('and the stream group is hidden with it', seg.hidden === true);
+		cfg.config.video1.enabled = true;
+		rec.h.syncConfig();
+		check('a substream coming back shows the group again', seg.hidden === false);
+		cfg.config.video1.enabled = false;
+		rec.h.syncConfig();
 		check('and the picture moved to Main', rec.h.stream() === 0, rec.h.stream() + '');
 		// And the live player was actually resubscribed, not just the radio —
 		// a vanished substream that only updated the control would leave the
