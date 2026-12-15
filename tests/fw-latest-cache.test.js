@@ -82,7 +82,12 @@ group('a check that came back with nothing');
 	check('cannot tell', a.newer === null && a.latest === '', JSON.stringify(a));
 	c.get(); c.get();
 	check('two more pages ask nothing', c.asks === 1, c.asks);
-	c.age(c.cache, 299);
+	// Ten seconds short, not one. The script measures age in whole seconds,
+	// `date +%s` less the mtime floored, so a cache aged 299.x here reads 300
+	// — expired — whenever a second ticks over between this line and the
+	// script's own clock read. The odds are that gap over one second, and on
+	// a busy CI runner they were enough to fail a run.
+	c.age(c.cache, 290);
 	c.get();
 	check('still remembered just under five minutes on', c.asks === 1, c.asks);
 	c.age(c.cache, 301);
