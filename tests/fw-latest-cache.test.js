@@ -27,6 +27,15 @@ const SUBS = ['CACHE=/tmp/fw-latest.json', 'inst_ver=$(fw_installed_version)'];
 for (const k of SUBS) {
 	if (src.indexOf(k) < 0) throw new Error(k + ' is gone from j/fw-latest.cgi; this test is testing nothing');
 }
+// The clock the TTLs are measured against, which the stub `date` below pins.
+// If the script stops reading it this way the pin stops applying, and every
+// edge tested here goes back to racing the real clock.
+if (src.indexOf('$(date +%s)') < 0) {
+	throw new Error('j/fw-latest.cgi no longer reads $(date +%s); the pinned clock pins nothing');
+}
+// The real one, by absolute path: the stub shadows it on PATH and hands every
+// other use straight through.
+const DATE = execFileSync('sh', ['-c', 'command -v date'], { encoding: 'utf8' }).trim();
 
 const MINE = 'GITHUB_VERSION="master+aaaa111, 2026-10-01"\n';
 const NO_REV = 'GITHUB_VERSION="local+build, 2026-10-01"\n';
@@ -56,6 +65,14 @@ function camera(osRelease) {
 		.replace(SUBS[0], 'CACHE=' + cache)
 		.replace(SUBS[1], 'inst_ver=$(fw_installed_version ' + osr + ')'), { mode: 0o755 });
 	fs.writeFileSync(path.join(bin, 'ip'), '#!/bin/sh\necho "default via 192.0.2.1 dev eth0"\n', { mode: 0o755 });
+	// The script measures age in whole seconds against `date +%s`, so ageing a
+	// file against the real clock races it: a second ticking over between the
+	// ageing and the script's read makes 299 s read 300 — once a failed CI run.
+	// Pinned, the age the script computes is exactly the one asked for, and an
+	// edge can be tested at the edge.
+	fs.writeFileSync(path.join(bin, 'date'),
+		'#!/bin/sh\n[ "$*" = "+%s" ] && [ -n "$FW_TEST_NOW" ] && { echo "$FW_TEST_NOW"; exit 0; }\n' +
+		'exec "' + DATE + '" "$@"\n', { mode: 0o755 });
 	const asks = path.join(dir, 'asks');
 	const list = path.join(dir, 'builds');
 	fs.writeFileSync(path.join(bin, 'sysupgrade'),
@@ -64,12 +81,25 @@ function camera(osRelease) {
 		cache: cache, busy: cache + '.busy',
 		builds(b) { fs.writeFileSync(list, b.map((x) => '    ' + x + '\n').join('')); },
 		get asks() { return fs.existsSync(asks) ? fs.readFileSync(asks, 'utf8').split('\n').filter(Boolean).length : 0; },
+		now: null,
 		get() {
-			const out = execFileSync('sh', [script], {
-				env: Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH }), encoding: 'utf8' });
+			const env = Object.assign({}, process.env, { PATH: bin + ':' + process.env.PATH });
+			delete env.FW_TEST_NOW;
+			// For the one request after an age() only. A check that runs writes
+			// the cache with a real mtime, which a clock still pinned at the
+			// earlier second would read as negative, so the requests after it
+			// go back to the real clock, as they always have.
+			if (this.now !== null) env.FW_TEST_NOW = String(this.now);
+			this.now = null;
+			const out = execFileSync('sh', [script], { env: env, encoding: 'utf8' });
 			return JSON.parse(out.slice(out.indexOf('\n\n') + 2));
 		},
-		age(file, secs) { const t = Date.now() / 1000 - secs; fs.utimesSync(file, t, t); },
+		// Exactly `secs` old by the clock the next get() reads: whole seconds
+		// on both sides, as the script counts them.
+		age(file, secs) {
+			this.now = Math.floor(Date.now() / 1000);
+			fs.utimesSync(file, this.now - secs, this.now - secs);
+		},
 	};
 	cam.builds([]);
 	return cam;
@@ -82,18 +112,13 @@ group('a check that came back with nothing');
 	check('cannot tell', a.newer === null && a.latest === '', JSON.stringify(a));
 	c.get(); c.get();
 	check('two more pages ask nothing', c.asks === 1, c.asks);
-	// Ten seconds short, not one. The script measures age in whole seconds,
-	// `date +%s` less the mtime floored, so a cache aged 299.x here reads 300
-	// — expired — whenever a second ticks over between this line and the
-	// script's own clock read. The odds are that gap over one second, and on
-	// a busy CI runner they were enough to fail a run.
-	c.age(c.cache, 290);
+	c.age(c.cache, 299);
 	c.get();
-	check('still remembered just under five minutes on', c.asks === 1, c.asks);
-	c.age(c.cache, 301);
+	check('still remembered at 299 seconds', c.asks === 1, c.asks);
+	c.age(c.cache, 300);
 	c.builds(['nightly-20261002-bbbb222']);
 	const b = c.get();
-	check('asked again after five, and the network coming back is noticed', c.asks === 2 && b.newer === true,
+	check('asked again at 300, and the network coming back is noticed', c.asks === 2 && b.newer === true,
 		c.asks + ' ' + JSON.stringify(b));
 }
 
@@ -105,7 +130,7 @@ group('a camera that reports no revision of its own');
 	check('cannot tell, with the build read', a.newer === null && a.latestSha === 'bbbb222', JSON.stringify(a));
 	c.get();
 	check('the next page asks nothing', c.asks === 1, c.asks);
-	c.age(c.cache, 301);
+	c.age(c.cache, 300);
 	c.get();
 	check('remembered no longer than an empty check', c.asks === 2, c.asks);
 }
@@ -115,20 +140,23 @@ group('settled answers keep the times they had');
 	const c = camera(MINE);
 	c.builds(['nightly-20261001-aaaa111']);
 	check('current: no', c.get().newer === false);
-	c.age(c.cache, 3 * 3600);
+	c.age(c.cache, 6 * 3600 - 1);
 	c.get();
-	check('a no is held for hours', c.asks === 1, c.asks);
-	c.age(c.cache, 6 * 3600 + 1);
+	check('a no is held for six hours', c.asks === 1, c.asks);
+	c.age(c.cache, 6 * 3600);
 	c.get();
-	check('and asked again after six', c.asks === 2, c.asks);
+	check('and asked again at six', c.asks === 2, c.asks);
 }
 {
 	const c = camera(MINE);
 	c.builds(['nightly-20261002-bbbb222']);
 	check('newer: yes', c.get().newer === true);
-	c.age(c.cache, 901);
+	c.age(c.cache, 899);
 	c.get();
-	check('a yes is asked again after fifteen minutes', c.asks === 2, c.asks);
+	check('a yes is held for fifteen minutes', c.asks === 1, c.asks);
+	c.age(c.cache, 900);
+	c.get();
+	check('and asked again at fifteen', c.asks === 2, c.asks);
 }
 
 group('one check at a time');
