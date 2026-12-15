@@ -554,16 +554,19 @@
 			// automatic value at all — swapping silence for a confident wrong
 			// account of somebody's configuration, which is the fault this
 			// finding exists to end rather than to join.
-			const AUTO_KEYS = ['autoNightGain', 'autoDayGain',
-				'autoNightDelay', 'autoDayDelay'];
+			// Only the gain multiples. The two delays are the sensor's as well:
+			// a wired sensor waits out autoNightDelay and autoDayDelay before
+			// the mode follows it, as the ADC does (OpenIPC/majestic#447,
+			// #436), so they are not among what it leaves unused.
+			const AUTO_KEYS = ['autoNightGain', 'autoDayGain'];
 			const autoSet = AUTO_KEYS.some((k) => has(nm[k]));
 			const thrSet = has(nm.minThreshold) && has(nm.maxThreshold);
 			const shadowed = [];
-			if (autoSet) shadowed.push('the automatic gain multiples and delays');
+			if (autoSet) shadowed.push('the automatic gain multiples');
 			if (thrSet) shadowed.push('the day and night thresholds');
-			// Severity follows intent, not presence. The day gain multiple and
-			// both automatic delays ship with defaults and are seeded on every
-			// camera, so finding them set says nothing about what anyone meant;
+			// Severity follows intent, not presence. The day gain multiple ships
+			// with a default and is seeded on every camera, so finding it set
+			// says nothing about what anyone meant;
 			// a night gain multiple, or a threshold pair, is somebody having
 			// typed something. The row notes mark every ignored control either
 			// way — this only decides how loudly the section says it.
@@ -577,7 +580,6 @@
 						'before anything else here does. ' +
 						'That leaves ' + shadowed.join(' and ') +
 						' set but ignored' +
-						(autoSet ? ', which is why no countdown appears' : '') +
 						'. Clearing the daylight sensor pin on the wiring ' +
 						'map hands day/night back to the settings here.',
 					fix: 'nightMode',
@@ -1587,6 +1589,17 @@
 			(p.wait > 0 ? '; it looks again in ' + inWord(p.wait) : '') + '.';
 	}
 
+	// What a light sensor waits out before the mode follows it, on the pin
+	// and the ADC alike (OpenIPC/majestic#436, #447): the automatic mode's two
+	// delays, at majestic's defaults when unset.
+	function dwellNote(nm) {
+		const n = pin(nm.autoNightDelay), d = pin(nm.autoDayDelay);
+		return 'It switches once the sensor has pointed the other way for ' +
+			(n !== null ? n : 15) + ' s into night or ' +
+			(d !== null ? d : 60) + ' s back to day, so a passing ' +
+			'headlight changes nothing.';
+	}
+
 	function monitorView(nm, v, ageS) {
 		nm = nm || {};
 		if (!v) return null;
@@ -1798,7 +1811,7 @@
 		if (src === 1 || (src === null && has(nm.lightSensorPin))) {
 			return say('sensor', modeWord + 'The daylight sensor decides. It ' +
 				'reports light or dark and nothing in between, so there is no ' +
-				'reading to plot here.' + lampNote);
+				'reading to plot here. ' + dwellNote(nm) + lampNote);
 		}
 		if (src === 3) {
 			const lo = pin(nm.minThreshold), hi = pin(nm.maxThreshold);
@@ -1825,9 +1838,9 @@
 				marks.push({ v: hi, color: bright ? DAY : NIGHT,
 					label: bright ? 'day' : 'night', side: 'above' });
 			}
-			// Same period and same absent countdown as the gain pair: one
-			// comparison per check, no dwell to serve out. majestic floors an
-			// unset or zero one at 5 s, so this is the number in force.
+			// Checked at the same period as the gain pair, but with the
+			// automatic mode's dwell (OpenIPC/majestic#436). majestic floors
+			// an unset or zero period at 5 s, so this is the number in force.
 			const period = pin(nm.monitorDelay);
 			const everyS = period > 0 ? period : 5;
 			// 0 is a real darkness reading on this pad — the pad that prompted
@@ -1856,8 +1869,7 @@
 							+ 'threshold and day again above the upper one. '
 						: 'It reads low in daylight, so day is below the lower '
 							+ 'threshold and night above the upper one. ') +
-					'It switches on the first check past one, every ' +
-					everyS + ' s — so there is no countdown.' +
+					'It is checked every ' + everyS + ' s. ' + dwellNote(nm) +
 					(raw === null
 						? ' Nothing has come back from the pad yet, so there is '
 							+ 'nothing to plot.'

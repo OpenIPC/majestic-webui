@@ -1259,6 +1259,15 @@ function runRest() {
 			gpio.chart === false && gpio.value === null && !gpio.marks.length);
 		check('and says which way the sensor is pointing',
 			/^Day\. The daylight sensor decides/.test(gpio.line), gpio.line);
+		// It waits out the delays before the mode follows it, and says how
+		// long, at the configured values or majestic's defaults.
+		check('the sensor line names the delays it waits out',
+			/15 s into night or 60 s back to day/.test(gpio.line), gpio.line);
+		check('...at the configured values when they are set',
+			/8 s into night or 12 s back to day/.test(ic.monitorView(
+				{ lightMonitor: true, lightSensorPin: 5, autoNightDelay: 8,
+					autoDayDelay: 12 },
+				{ night_mode_source: 1, night_enabled: 0 }).line));
 		// The ADC reading is published now, so this source charts like the
 		// gain pair rather than apologising for having nothing. It must chart
 		// ITS OWN gauge: isp_again is in view on the same camera and is a
@@ -1326,10 +1335,12 @@ function runRest() {
 		check('...and the sentence reverses with it',
 			/reads high in daylight, so night is below the lower threshold/
 				.test(adcHi.line), adcHi.line);
-		// Same mechanism as the gain pair: one comparison per check and no
-		// dwell, at the camera's floor of five where nothing is configured.
-		check('the ADC line says there is no countdown either',
-			/every 5 s/.test(adc.line) && /no countdown/.test(adc.line), adc.line);
+		// Checked like the gain pair, at the camera's floor of five where
+		// nothing is configured, but switched only after the automatic mode's
+		// delays (OpenIPC/majestic#436): there is a countdown here now.
+		check('the ADC line names the check period and the delays',
+			/every 5 s/.test(adc.line) && /15 s into night or 60 s back to day/
+				.test(adc.line) && !/no countdown/.test(adc.line), adc.line);
 		check('...at the configured interval when there is one',
 			/every 30 s/.test(ic.monitorView(
 				{ lightMonitor: true, minThreshold: 100, maxThreshold: 400,
@@ -1677,8 +1688,12 @@ function runRest() {
 			!said(both, 2));
 		check('a wired sensor winning over both is named as the sensor',
 			/daylight sensor is wired/.test(said(both, 1).detail));
-		check('and it says why the countdown is missing',
-			/no countdown appears/.test(said(both, 1).detail));
+		// The delays are the sensor's own too now (OpenIPC/majestic#447): it
+		// waits them out, so they are neither named as ignored nor blamed for
+		// a missing countdown.
+		check('the delays are not named as ignored under a sensor',
+			!/delays/.test(said(both, 1).detail) &&
+			!/countdown/.test(said(both, 1).detail), said(both, 1).detail);
 		// The rows this names move on and off the page with the Legacy switch,
 		// so it must not claim where they are. "below" outlived the layout it
 		// described.
@@ -1717,7 +1732,7 @@ function runRest() {
 		check('under the ADC a threshold pair alone is not reported as ignored',
 			!said(thrOnly, 3));
 		check('both shadowed sets are named together',
-			/gain multiples and delays and the day and night thresholds/
+			/gain multiples and the day and night thresholds/
 				.test(said(both, 1).detail.replace(/\s+/g, ' ')),
 			said(both, 1).detail);
 		// The day gain multiple and both delays ship with defaults and are

@@ -9712,8 +9712,14 @@
 	// one from it too — so hiding it with the switch took automatic mode's only
 	// polling knob off the page, and left the operator reading the legacy
 	// position as the one with a delay in it (#325).
+	//
+	// Nor the two delays. They are the automatic mode's, and also the light
+	// sensor's on the ADC (which decides on the thresholds, so Legacy is on
+	// there) and on a wired pin (OpenIPC/majestic#436, #447); hiding them with
+	// the switch took them off the page on exactly the cameras that use them.
+	// Their x-requires notes say when they are not in use.
 	const LEGACY_KEYS = ['minThreshold', 'maxThreshold'];
-	const AUTO_KEYS = ['autoNightGain', 'autoDayGain', 'autoNightDelay', 'autoDayDelay'];
+	const AUTO_KEYS = ['autoNightGain', 'autoDayGain'];
 
 	function legacyOn() {
 		return ['minThreshold', 'maxThreshold']
