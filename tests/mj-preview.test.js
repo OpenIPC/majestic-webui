@@ -323,6 +323,23 @@ function ui(rec) {
 		check('and the alert is cleared', ui(rec).alert.hidden === true);
 	}
 
+	group('a Main-only stage retries from its alert, with no picker to press (#804)');
+	{
+		const env = load({ preferred: 'mse', config: { video0: { codec: 'h264' } } });
+		const rec = env.mount();
+		check('the stream group is hidden', rec.h.stage.querySelector('.mj-seg').hidden === true);
+		env.made[0].say('mjpeg', 'unreachable');
+		check('the alert is shown', ui(rec).alert.hidden === false);
+		const before = env.made.length;
+		rec.h.stage.querySelector('.mj-pv-retry').fire('click');
+		check('Try again restarts the chain', env.made.length === before + 1,
+			env.made.length + '');
+		check('and the alert is cleared', ui(rec).alert.hidden === true);
+		const again = env.made.length;
+		rec.h.stage.querySelector('.mj-pv-retry').fire('click');
+		check('a press with a picture on does nothing', env.made.length === again);
+	}
+
 	group('the software ladder runs five deep through the component, then the alert');
 	{
 		const env = load({ preferred: 'mse', wasmOk: true, config: { video0: { codec: 'h265' } } });

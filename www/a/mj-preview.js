@@ -157,7 +157,11 @@ window.MajesticPreview = (function () {
 			// under the controls" is a z-order this file owns, and a caller that
 			// had to guess it would guess it differently each time.
 			'<div class="mj-pv-overlay"></div>' +
-			'<p class="mj-pv-alert" hidden></p>' +
+			// The reason, and a way to try again. Pressing the selected channel
+			// does that too, but a camera with only Main shows no channel
+			// picker to press (#804).
+			'<p class="mj-pv-alert" hidden><span class="mj-pv-alert-why"></span><br>' +
+			'<button type="button" class="btn btn-sm btn-outline-secondary mj-pv-retry">Try again</button></p>' +
 			// The served-channel message: a dismissible toast over a picture that
 			// IS playing, so distinct from the centred no-picture alert above it.
 			// It borrows the adaptation toast's glass; a click anywhere on it
@@ -172,6 +176,8 @@ window.MajesticPreview = (function () {
 		const overlay = stage.querySelector('.mj-pv-overlay');
 		const tapPlay = stage.querySelector('.mj-pv-tap');
 		const alertEl = stage.querySelector('.mj-pv-alert');
+		const alertWhy = stage.querySelector('.mj-pv-alert-why');
+		const retryBtn = stage.querySelector('.mj-pv-retry');
 		const servedEl = stage.querySelector('.mj-pv-msg');
 		const servedWhy = stage.querySelector('.mj-pv-msg-why');
 		const bar = stage.querySelector('.mj-pv-bar');
@@ -365,7 +371,7 @@ window.MajesticPreview = (function () {
 		}
 		function showAlert(why) {
 			hideTapPlay();
-			alertEl.textContent = alertText(why);
+			alertWhy.textContent = alertText(why);
 			alertEl.hidden = false;
 		}
 		function hideAlert() { alertEl.hidden = true; }
@@ -695,6 +701,13 @@ window.MajesticPreview = (function () {
 		}
 
 		bar.appendChild(end);
+
+		// The alert's own retry: the press of the channel already selected,
+		// without making that channel the viewer's choice — nobody picked it
+		// by asking for the picture again.
+		retryBtn.addEventListener('click', () => {
+			if (exhausted) goToStream(stream);
+		});
 
 		if (opts.snapshot !== false) {
 			const b = el('button', 'mj-hud-ico mj-glass');

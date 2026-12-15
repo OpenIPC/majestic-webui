@@ -19,7 +19,7 @@ const SRCS = [A('preview-swap.js'), A('preview-served.js'), A('preview-chain.js'
 const IDS = [
 	'live-mjpeg', 'live-mjpeg-b',
 	'live-video', 'live-video-b', 'live-canvas', 'live-canvas-b',
-	'mj-source', 'mj-note-act', 'mj-preview-boot',
+	'mj-source', 'mj-note-act', 'mj-note-retry', 'mj-preview-boot',
 	'mj-audio-ctl', 'mj-badge',
 	'mj-lightmon', 'mj-mute', 'mj-mute-lbl', 'mj-mute-t', 'mj-note',
 	'mj-note-why', 'mj-stats',
@@ -144,9 +144,13 @@ function load(cfg) {
 			: Promise.resolve(conf)),
 		mjGet: (c, k) => c[k],
 		apiFetch: () => Promise.reject(new Error('no network in tests')),
+		// Only where a test hands one in: without it the page reads no
+		// source list at all, which is what every other test here describes.
+		mjSources: cfg.sources ? () => Promise.resolve(cfg.sources) : undefined,
 		setTimeout, clearTimeout, setInterval, clearInterval, Promise: Promise,
 	};
 	vm.createContext(ctx);
+	if (cfg.sources) vm.runInContext(fs.readFileSync(A('mj-sources.js'), 'utf8'), ctx);
 	vm.runInContext(fs.readFileSync(SRCS[0], 'utf8'), ctx);
 	ctx.MajesticSwap = win.MajesticSwap;
 	// preview-served.js and preview-chain.js (window.MajesticServed,
@@ -243,6 +247,41 @@ const tick = (n) => new Promise((r) => setTimeout(r, n || 60));
 		await tick(1700);
 		check('the group is revealed', env.el('mj-stream').hidden === false);
 		check('with its Sub label', env.el('mj-sub').hidden === false);
+	}
+
+	group('a late configuration does not give back a Sub the source does not have (#804)');
+	{
+		// The source list says Main and MJPEG only; the configuration, which
+		// describes the on-board channels, says video1 is on — and lands after
+		// the first attach stopped waiting for it.
+		const env = load({
+			subEnabled: true, configDelay: 1700,
+			sources: [{ camera: 0, kind: 'sensor', streams: [
+				{ id: 0, subtype: 'main', codec: 'h264', flowing: true, configured: true, present: true },
+				{ id: 2, subtype: 'mjpeg', codec: 'mjpeg', configured: true, present: true },
+			] }],
+		});
+		await tick(1900);
+		check('the stream group stays hidden', env.el('mj-stream').hidden === true);
+		check('Sub stays unreachable', env.el('mj-stream-1').disabled === true);
+		check('and so does Auto', env.el('mj-stream-auto').disabled === true);
+	}
+
+	group('the note has a retry of its own for a camera with only Main (#804)');
+	{
+		const env = load({ subEnabled: false, picked: 0 });
+		await tick(1700);
+		const before = env.made.length;
+		env.made[before - 1].say('fallback', 'unreachable');
+		await tick();
+		check('the note is up', env.el('mj-note').style.display === '');
+		check('and the stream group is not there to press',
+			env.el('mj-stream').hidden === true);
+		env.el('mj-note-retry').fire('click');
+		check('Try again restarts the chain', env.made.length > before,
+			env.made.length + ' after ' + before);
+		check('without storing a channel choice', env.stored === undefined,
+			String(env.stored));
 	}
 
 	group('following the window is rate limited, and nothing is dropped');

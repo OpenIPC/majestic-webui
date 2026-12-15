@@ -152,6 +152,9 @@ printf '%s' \
 			     failed, and telling someone to switch on what is already on is
 			     how a page loses their trust. -->
 			<a id="mj-note-act" href="camera.cgi?tab=jpeg">Enable JPEG</a> for an MJPEG fallback.
+			<!-- Pressing the selected channel retries too, but a camera with
+			     only Main has no channel picker to press (#804). -->
+			<button type="button" id="mj-note-retry" class="btn btn-sm btn-outline-secondary">Try again</button>
 		</p>
 		<!-- The other half of "there is nothing to see", and the one #mj-note
 		     cannot reach: a camera on the wrong sensor driver PLAYS, so the
