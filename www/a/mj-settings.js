@@ -9209,7 +9209,7 @@
 			monTick = null;
 			return;
 		}
-		const view = IRCUT.monitorView(nightCfg(), monSample, age);
+		const view = IRCUT.monitorView(nightCfg(), monSample, age, nightOpts());
 		// The sentence only. Re-dealing the chart every second would push a
 		// duplicate sample into it and re-render the whole plot for nothing.
 		if (view) line.textContent = view.line;
@@ -9221,7 +9221,7 @@
 		monSample = (s.m && s.m.v) || null;
 		const age = monClock
 			? monClock.push(monSample, performance.now() / 1000) : 0;
-		const view = IRCUT.monitorView(nightCfg(), monSample, age);
+		const view = IRCUT.monitorView(nightCfg(), monSample, age, nightOpts());
 		if (!view) {
 			box.hidden = true;
 			return;
@@ -9270,6 +9270,16 @@
 	}
 
 	function nightCfg() { return (state.config && state.config.nightMode) || {}; }
+	// Whether the light sensors wait out the two delays, as this camera's
+	// majestic declares it (IRCUT.sensorDwell): the status line and the
+	// finding about ignored settings say what the camera does, not what the
+	// newest majestic would.
+	function nightOpts() {
+		return { dwell: {
+			pin: IRCUT.sensorDwell(state.schema, 'lightSensorPin'),
+			adc: IRCUT.sensorDwell(state.schema, 'adcReadout'),
+		} };
+	}
 
 	// The settings whose value decides what the filter test measures: which pad
 	// each coil is on, whether one pad drives the filter and which level means
@@ -9408,7 +9418,8 @@
 		const box = document.getElementById('mj-ircut-findings');
 		if (!box || !IRCUT) return;
 		askIrcutCaps();
-		const found = IRCUT.diagnose(nightCfg(), ircutSample, ircutStats, null, null, ircutCaps);
+		const found = IRCUT.diagnose(nightCfg(), ircutSample, ircutStats, null, null, ircutCaps,
+			nightOpts());
 		box.innerHTML = '';
 		found.forEach((f) => {
 			const cls = f.level === 'danger' ? 'alert-danger'
@@ -9715,7 +9726,7 @@
 	//
 	// Nor the two delays. They are the automatic mode's, and also the light
 	// sensor's on the ADC (which decides on the thresholds, so Legacy is on
-	// there) and on a wired pin (OpenIPC/majestic#436, #447); hiding them with
+	// there) and on a wired pin (OpenIPC/majestic#436, OpenIPC/majestic#447); hiding them with
 	// the switch took them off the page on exactly the cameras that use them.
 	// Their x-requires notes say when they are not in use.
 	const LEGACY_KEYS = ['minThreshold', 'maxThreshold'];
