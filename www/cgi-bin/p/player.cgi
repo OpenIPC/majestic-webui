@@ -475,7 +475,10 @@ printf '%s' \
 			     where the browser can make a sound. Hear the lens rather than read
 			     it: beeps come faster and higher the closer the picture is to the
 			     best it has been, a low note says the lens has gone past it, one
-			     held tone says it is back on it. -->
+			     held tone says it is back on it. Left out of the page on a board
+			     that declares a fixed lens (lens=fixed in U-Boot), where the
+			     camera measures focus and there is nothing to turn. -->
+			<% if [ "$lens" != fixed ]; then : %>
 			<span class="mj-hud mj-tog-wrap" id="mj-ear-ctl" hidden>
 				<input type="checkbox" class="mj-tog-in" id="mj-ear" autocomplete="off">
 				<label class="mj-tog" for="mj-ear"
@@ -488,6 +491,7 @@ printf '%s' \
 					<span class="mj-tog-t">By ear</span>
 				</label>
 			</span>
+			<% fi %>
 
 			<span class="mj-hud mj-tog-wrap" id="mj-stats-ctl" hidden>
 				<input type="checkbox" class="mj-tog-in" id="mj-stats-btn" autocomplete="off">

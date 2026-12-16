@@ -1155,6 +1155,13 @@ update_caminfo() {
 	# focus buttons that move nothing.
 	case "$ptz_control" in gpiostep|kmotor) [ -n "$ptz_caps" ] || ptz_caps="pan tilt" ;; esac
 
+	# lens=fixed declares a lens nobody can turn, by motor or by hand. The ISP
+	# reports its focus statistic on such a board all the same, so the metric
+	# cannot tell the Live page that focus by ear has nothing to adjust.
+	# Any other value is dropped, which leaves the control drawn.
+	lens=""
+	[ "$(fw_printenv -n lens 2>/dev/null)" = fixed ] && lens="fixed"
+
 	# Autofocus has NO cached flag here, deliberately, and this comment is the
 	# tombstone of the one that used to be.
 	#
@@ -1211,7 +1218,7 @@ update_caminfo() {
 	esac
 
 	local variables="counting_asked counting_support flash_size flash_type fw_build fw_kern fw_stamp fw_variant fw_version mj_pid mj_started mj_version network_address
-		network_gateway network_hostname network_interface network_macaddr overlay_root ptz_support
+		lens network_gateway network_hostname network_interface network_macaddr overlay_root ptz_support
 		ptz_backend ptz_caps ptz_control ptz_reason sensor soc soc_family soc_has_temp soc_vendor tz_data tz_name uboot_version webui_version"
 	rm -f "$counting_file"
 
