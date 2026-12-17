@@ -1701,16 +1701,28 @@
 				if (!turn) learnTurnHere();
 			}, AGAIN_MS[again]);
 		};
-		const learnFrame = () => caps().then((t) => {
-			frame = PC.frame(t);
-			if (ready()) arrive();
-		}, retry);
+		// The frame is read fresh, never from the page's copy of the line (caps()):
+		// on a zoom lens it is the frame at the zoom the lens is at, narrower
+		// zoomed in, and gone while the lens has not said where it is. So it is
+		// read again at every touch of the picture -- a double-tap or a drag
+		// starts with one -- at most once in FRESH_MS.
+		const FRESH_MS = 500;
+		let frameAt = 0;
+		const learnFrame = () => {
+			frameAt = Date.now();
+			return apiFetch('/ptz', { credentials: 'same-origin' })
+				.then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
+				.then((t) => {
+					const was = ready();
+					frame = PC.frame(t);
+					if (!was && ready()) arrive();
+				}, retry);
+		};
 		const learnTurnHere = () => learnTurn().then(() => { if (ready()) arrive(); }, retry);
 		learnFrame();
 		learnTurnHere();
 		stage.addEventListener('pointerdown', () => {
-			if (ready()) return;
-			if (!frame) learnFrame();
+			if (Date.now() - frameAt >= FRESH_MS) learnFrame();
 			if (!turn) learnTurnHere();
 		}, true);
 		// A picture standing still is not the live one: the uncompressed still
