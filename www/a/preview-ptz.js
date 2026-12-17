@@ -1711,7 +1711,7 @@
 		let frameSeq = 0;
 		const learnFrame = () => {
 			const seq = ++frameSeq;
-			const p = apiFetch('/ptz', { credentials: 'same-origin' })
+			const p = apiFetch('/ptz', { credentials: 'same-origin', cache: 'no-store' })
 				.then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
 				.then((t) => {
 					const f = PC.frame(t);
