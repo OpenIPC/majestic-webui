@@ -1217,8 +1217,8 @@ update_caminfo() {
 		2) counting_support="ask"; counting_asked=$(date +%s) ;;
 	esac
 
-	local variables="counting_asked counting_support flash_size flash_type fw_build fw_kern fw_stamp fw_variant fw_version mj_pid mj_started mj_version network_address
-		lens network_gateway network_hostname network_interface network_macaddr overlay_root ptz_support
+	local variables="counting_asked counting_support flash_size flash_type fw_build fw_kern fw_stamp fw_variant fw_version lens mj_pid mj_started mj_version network_address
+		network_gateway network_hostname network_interface network_macaddr overlay_root ptz_support
 		ptz_backend ptz_caps ptz_control ptz_reason sensor soc soc_family soc_has_temp soc_vendor tz_data tz_name uboot_version webui_version"
 	rm -f "$counting_file"
 
