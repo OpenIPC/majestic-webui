@@ -1703,26 +1703,38 @@
 		};
 		// The frame is read fresh, never from the page's copy of the line (caps()):
 		// on a zoom lens it is the frame at the zoom the lens is at, narrower
-		// zoomed in, and gone while the lens has not said where it is. So it is
-		// read again at every touch of the picture -- a double-tap or a drag
-		// starts with one -- at most once in FRESH_MS.
-		const FRESH_MS = 500;
-		let frameAt = 0;
+		// zoomed in, and gone while the lens has not said where it is. A gesture
+		// reads it when it is let go and moves by what that read says (fresh());
+		// `frame` is only what the last read said, which decides whether the
+		// gestures are offered at all. A read answered after a newer one changes
+		// nothing, and a failed one leaves no frame to steer by.
+		let frameSeq = 0;
 		const learnFrame = () => {
-			frameAt = Date.now();
-			return apiFetch('/ptz', { credentials: 'same-origin' })
+			const seq = ++frameSeq;
+			const p = apiFetch('/ptz', { credentials: 'same-origin' })
 				.then((r) => (r.ok ? r.text() : Promise.reject(r.status)))
 				.then((t) => {
-					const was = ready();
-					frame = PC.frame(t);
-					if (!was && ready()) arrive();
-				}, retry);
+					const f = PC.frame(t);
+					if (seq === frameSeq) {
+						const was = ready();
+						frame = f;
+						if (!was && ready()) arrive();
+					}
+					return f;
+				}, (err) => {
+					if (seq === frameSeq) frame = null;
+					retry();
+					throw err;
+				});
+			p.catch(() => {});
+			return p;
 		};
 		const learnTurnHere = () => learnTurn().then(() => { if (ready()) arrive(); }, retry);
 		learnFrame();
 		learnTurnHere();
 		stage.addEventListener('pointerdown', () => {
-			if (Date.now() - frameAt >= FRESH_MS) learnFrame();
+			if (ready()) return;
+			if (!frame) learnFrame();
 			if (!turn) learnTurnHere();
 		}, true);
 		// A picture standing still is not the live one: the uncompressed still
@@ -1806,24 +1818,30 @@
 			// the frame's own, as plan() does.
 			if (!(vx >= r.left && vx <= r.right)) vx = r.left + r.width / 2;
 			if (!(vy >= r.top && vy <= r.bottom)) vy = r.top + r.height / 2;
-			const p = PC.plan(nx, ny, frame, {
-				turn: turn, pan: hasPan, tilt: hasTilt,
-				tx: (vx - r.left) / r.width, ty: (vy - r.top) / r.height,
-			});
-			if (!p.moves.length) return true;
-			stopHold(null);
-			// The ring moves along the picture's axes the head is turning: on
-			// its side, a pan moves it up or down.
-			const side = turn.rotate === 90 || turn.rotate === 270;
-			const across = side ? p.tilt : p.pan, down = side ? p.pan : p.tilt;
-			const shown = ring(x, y, across ? vx : x, down ? vy : y, p.ms);
-			// Both at once: the head runs a pan count and a tilt count
-			// together. Either refused -- or the lens driver absent, which
-			// answers 200 'unavailable' -- and the ring stops where it is.
-			sendSteps(p.moves).catch(() => {
-				shown.fail();
-				tell('The camera did not turn. Try again.');
-			});
+			const tx = (vx - r.left) / r.width, ty = (vy - r.top) / r.height;
+			// By the frame the camera says now, read for this tap: the one read
+			// before a zoom would turn the head too far or not far enough.
+			learnFrame().then((f) => {
+				if (!f) {
+					tell('The camera cannot centre a spot at this zoom.');
+					return;
+				}
+				const p = PC.plan(nx, ny, f, { turn: turn, pan: hasPan, tilt: hasTilt, tx: tx, ty: ty });
+				if (!p.moves.length) return;
+				stopHold(null);
+				// The ring moves along the picture's axes the head is turning: on
+				// its side, a pan moves it up or down.
+				const side = turn.rotate === 90 || turn.rotate === 270;
+				const across = side ? p.tilt : p.pan, down = side ? p.pan : p.tilt;
+				const shown = ring(x, y, across ? vx : x, down ? vy : y, p.ms);
+				// Both at once: the head runs a pan count and a tilt count
+				// together. Either refused -- or the lens driver absent, which
+				// answers 200 'unavailable' -- and the ring stops where it is.
+				sendSteps(p.moves).catch(() => {
+					shown.fail();
+					tell('The camera did not turn. Try again.');
+				});
+			}, () => tell('The camera did not answer. Try again.'));
 			return true;
 		};
 
@@ -1898,21 +1916,20 @@
 				held = null;
 				stage.classList.remove('mj-steering');
 				if (!d || !d.on) return;
-				const p = commit ? PC.drag(d.dx / d.r.width, d.dy / d.r.height, frame, {
-					turn: turn, pan: hasPan, tilt: hasTilt,
-				}) : null;
-				if (!p || !p.moves.length) { slide(0, 0, 200); return; }
-				// Held where it was let go for a moment -- the move is on its
-				// way -- then eased back over about the head's time.
-				const glide = Math.max(250, Math.min(p.ms, 4000));
-				const still = reduced();
-				const g = steerGen;
-				const mine = () => g === steerGen && !held;
-				const back = setTimeout(() => { if (mine()) slide(0, 0, still ? 0 : glide); }, still ? glide : 150);
-				sendSteps(p.moves).catch(() => {
-					clearTimeout(back);
-					if (mine()) slide(0, 0, 200);
-					tell('The camera did not turn. Try again.');
+				if (!commit) { slide(0, 0, 200); return; }
+				// The slide was held to the frame the gestures were offered with;
+				// the move is by the one the camera says now, read for this drag.
+				const g0 = steerGen;
+				learnFrame().then((f) => {
+					if (g0 !== steerGen || held) return;   // another drag took over
+					const p = f ? PC.drag(d.dx / d.r.width, d.dy / d.r.height, f, {
+						turn: turn, pan: hasPan, tilt: hasTilt,
+					}) : null;
+					if (!f) tell('The camera cannot turn by a drag at this zoom.');
+					go(p);
+				}, () => {
+					if (g0 === steerGen && !held) slide(0, 0, 200);
+					tell('The camera did not answer. Try again.');
 				});
 			},
 			cancel: () => {
@@ -1922,6 +1939,22 @@
 				if (d && d.on) slide(0, 0, 200);
 				return d ? { x: d.lx, y: d.ly } : null;
 			},
+		};
+		// A drag's move, once the frame for it is read.
+		const go = (p) => {
+			if (!p || !p.moves.length) { slide(0, 0, 200); return; }
+			// Held where it was let go for a moment -- the move is on its
+			// way -- then eased back over about the head's time.
+			const glide = Math.max(250, Math.min(p.ms, 4000));
+			const still = reduced();
+			const g = steerGen;
+			const mine = () => g === steerGen && !held;
+			const back = setTimeout(() => { if (mine()) slide(0, 0, still ? 0 : glide); }, still ? glide : 150);
+			sendSteps(p.moves).catch(() => {
+				clearTimeout(back);
+				if (mine()) slide(0, 0, 200);
+				tell('The camera did not turn. Try again.');
+			});
 		};
 		// Once the camera has said how far a frame is and how its picture is
 		// turned: the hint, and the drag.
