@@ -232,7 +232,9 @@ printf '%s' \
 		     if there is one. No percentage and no grade: the statistic has no
 		     scale between chips (the Focus note in preview-stats.js). The word
 		     is the live region, not the number, which moves five times a
-		     second. -->
+		     second. Left out with the toggle on a board that declares a
+		     fixed lens. -->
+		<% if [ "$lens" != fixed ]; then %>
 		<div id="mj-ear-card" class="mj-adapt-toast mj-ear-card small" hidden>
 			<b class="mj-ear-num" id="mj-ear-now">–</b>
 			<span class="mj-ear-sub">best <b id="mj-ear-best">–</b></span>
@@ -252,6 +254,7 @@ printf '%s' \
 			<button type="button" class="mj-hud-btn" id="mj-ear-reset">Start over</button>
 		</div>
 		<p id="mj-ear-note" class="mj-adapt-toast small" role="status" hidden></p>
+		<% fi %>
 		<p id="mj-adapt" class="mj-adapt-toast small" role="status" hidden>
 			<span id="mj-adapt-rates" class="mj-adapt-rates"></span>
 			<span id="mj-adapt-why" class="mj-adapt-why"></span>
@@ -475,7 +478,10 @@ printf '%s' \
 			     where the browser can make a sound. Hear the lens rather than read
 			     it: beeps come faster and higher the closer the picture is to the
 			     best it has been, a low note says the lens has gone past it, one
-			     held tone says it is back on it. -->
+			     held tone says it is back on it. Left out of the page on a board
+			     that declares a fixed lens (lens=fixed in U-Boot), where the
+			     camera measures focus and there is nothing to turn. -->
+			<% if [ "$lens" != fixed ]; then %>
 			<span class="mj-hud mj-tog-wrap" id="mj-ear-ctl" hidden>
 				<input type="checkbox" class="mj-tog-in" id="mj-ear" autocomplete="off">
 				<label class="mj-tog" for="mj-ear"
@@ -488,6 +494,7 @@ printf '%s' \
 					<span class="mj-tog-t">By ear</span>
 				</label>
 			</span>
+			<% fi %>
 
 			<span class="mj-hud mj-tog-wrap" id="mj-stats-ctl" hidden>
 				<input type="checkbox" class="mj-tog-in" id="mj-stats-btn" autocomplete="off">

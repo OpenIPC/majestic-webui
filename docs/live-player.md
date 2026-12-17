@@ -223,6 +223,14 @@ lens has gone past it, and one held tone when it is back on it. Rate and pitch
 run over two decades of the ratio logarithmically, because a focus curve is
 narrow against the lens's travel.
 
+The ISP computes that statistic on every board, including one whose lens cannot
+be turned. A board with such a lens declares it with `fw_setenv lens fixed`,
+which its builder profile runs from `customizer.sh` on first boot, the way a
+PTZ board sets `ptz_caps`. `update_caminfo` caches the word, and `p/player.cgi`
+leaves the control and its readout out of the page. Unset, or any other value,
+draws them. The cache is rebuilt when majestic restarts, so a value set by hand
+on a running camera shows after a majestic restart or a reboot.
+
 Three rules, each because the obvious alternative lies:
 
 - **The reference is a ratchet with resets, not a window.** A sliding maximum
