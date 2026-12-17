@@ -14764,7 +14764,8 @@
 			revertOsdPlace();
 			// The config no longer names them, so the files can go.
 			flushLogoBin();
-			await refresh();
+			await readBack(pipeline, refresh, pollUp, () =>
+				flashToolbar('Saved. Waiting for the camera to come back…', true));
 			// refresh() has just re-read the config, so this asks the camera
 			// rather than the form. A pin still holding a number here means the
 			// null did not take — an older majestic, which answers 202 and
@@ -14873,6 +14874,27 @@
 			if (now !== null && now !== before) return true;
 			if (Date.now() >= deadline) return false;
 			await new Promise(res => setTimeout(res, 500));
+		}
+	}
+
+	// How long a save waits for a camera that restarted to take it.
+	const RESTART_WAIT_MS = 30000;
+
+	// The read-back after a save. Some cameras cannot rebuild their pipeline
+	// in place (the AX620E, Goke, Fullhan, Xiongmai's V200): majestic
+	// restarts for a pipeline-class change, and the read that follows the POST
+	// lands in the second or two its web server is down -- "Failed to fetch",
+	// on a save that had landed and a camera that came back with it. A
+	// pipeline save that cannot be read back waits for the camera to answer
+	// again, then reads once more; anything else fails as before.
+	async function readBack(pipeline, refresh, pollUp, waiting) {
+		try {
+			return await refresh();
+		} catch (e) {
+			if (!pipeline) throw e;
+			waiting();
+			if (!(await pollUp(RESTART_WAIT_MS))) throw e;
+			return await refresh();
 		}
 	}
 
