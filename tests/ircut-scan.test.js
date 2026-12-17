@@ -181,6 +181,28 @@ group('pairs: what the part is known for goes first, and what it is known to ' +
 		clash[0][0] === 10 && clash[0][1] === 11, JSON.stringify(clash[0]));
 }
 
+// OpenIPC/majestic#490. On NT98566 the flat wiki list carries 225/226 from the
+// IVG-N8S, and on a Tapo C530WS, the same part, 225 is the WiFi enable: the
+// sweep drove it on trial one and took a WiFi-only camera off the network.
+group('pairs: a pad the part\'s boards dispute is neither promoted nor demoted');
+{
+	const NT = { banks: [{ base: 192, n: 32 }, { base: 224, n: 16 }], assigned: [], held: [] };
+	const at = (list, a, b) => list.findIndex((x) =>
+		(x[0] === a && x[1] === b) || (x[0] === b && x[1] === a));
+	const part = { coils: [], busy: [232, 233], disputed: [225] };
+	const before = scan.pairs(NT, { part: { coils: [], busy: [232, 233] } });
+	const after = scan.pairs(NT, { part: part });
+	check('without the dispute the flat list puts 225/226 first',
+		at(before, 225, 226) === 0, at(before, 225, 226));
+	check('with it, 225/226 is not among the first pairs',
+		at(after, 225, 226) > 20, at(after, 225, 226));
+	check('it is still reached before the pads the part needs',
+		at(after, 225, 226) < after.findIndex((x) => x.indexOf(232) >= 0),
+		at(after, 225, 226));
+	const key = (l) => l.map((x) => Math.min(...x) + ':' + Math.max(...x)).sort().join(' ');
+	check('and no pair is lost', key(before) === key(after));
+}
+
 group('the harvested pad table');
 {
 	const pads = require(path.join(__dirname, '..', 'www', 'a', 'ircut-pads.js'));
@@ -202,6 +224,14 @@ group('the harvested pad table');
 	const ev300 = pads.forSoc('hi3516ev300');
 	check('a pad that is a coil on one board is not demoted on another',
 		ev300.busy.indexOf(63) < 0, JSON.stringify(ev300.busy));
+
+	// majestic#490: 225 is a coil on the IVG-N8S and the WiFi enable on the
+	// Tapo C530WS.
+	const nt = pads.forSoc('nt98566');
+	check('nt98566 promotes no pair through 225', !nt.coils.some((q) => q.indexOf(225) >= 0),
+		JSON.stringify(nt.coils));
+	check('and disputes 225 rather than demoting it',
+		nt.disputed.indexOf(225) >= 0 && nt.busy.indexOf(225) < 0, JSON.stringify(nt));
 
 	// An unknown part is an ordinary answer, not an error: every caller reads
 	// .coils and .busy without testing first.

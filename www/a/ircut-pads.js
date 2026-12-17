@@ -9,6 +9,9 @@
 //
 //   coils  the IR-cut pairs the table records for this part. Tried FIRST, so a
 //          listed board is normally found on trial one instead of trial twenty.
+//   disputed  pads that are a coil on one board and a reset, USB or WiFi
+//          enable on another. No prior either way: the sweep does not try
+//          their pairs first, and does not leave them for last.
 //   busy   the pads the same rows name as something that is not an IR-cut
 //          coil — reset lines, USB enables, illuminators, strap pins. Tried
 //          LAST, never skipped: these rows are per BOARD, and a board this
@@ -17,13 +20,14 @@
 //          cost it the scan altogether.
 //
 // A pad listed as a coil on any board with this part is absent from busy, even
-// where another board with the same part uses it for something else. The two
-// mistakes do not cost the same: driving a reset line stops the camera.
+// where another board with the same part uses it for something else. Where
+// that something is a reset or a USB or WiFi enable, its pair is not in coils
+// either: driving it first would take that other board off the network.
 (function () {
 	'use strict';
 
 	const TABLE = {
-		gk7205v200: { coils: [[14,15],[13,15],[68,70],[50,51],[12,13],[8,9],[58,59]], busy: [0,4,16,40,54,55] },
+		gk7205v200: { coils: [[14,15],[13,15],[68,70],[12,13],[58,59]], busy: [0,4,16,40,54,55], disputed: [9,50] },
 		gk7205v210: { coils: [[52,54],[8,9]], busy: [0,4,12,14,15,16,40,53,55] },
 		gk7205v300: { coils: [[10,11],[68,70],[11,10]], busy: [0,3,4,7,8,9,24,30,31,40,41,42,52,60,61,64,65,66,67,72] },
 		gk7205v510: { coils: [[10,11]], busy: [9] },
@@ -31,15 +35,15 @@
 		hi3516av300: { coils: [[5,6]], busy: [] },
 		hi3516cv100: { coils: [[18,19],[42,43],[54,53],[38,39]], busy: [3,6,24,26,49,64,176] },
 		hi3516cv200: { coils: [[64,65]], busy: [62] },
-		hi3516cv300: { coils: [[1,2],[58,59],[53,54]], busy: [24,55,63,64,66] },
+		hi3516cv300: { coils: [[58,59],[53,54]], busy: [24,55,63,64,66], disputed: [2] },
 		hi3516dv100: { coils: [[3,4],[14,15],[121,120]], busy: [85] },
 		hi3516ev100: { coils: [[53,54]], busy: [64] },
-		hi3516ev200: { coils: [[12,13],[52,53],[53,52],[8,15],[8,9]], busy: [0,4,14,16,51,55] },
+		hi3516ev200: { coils: [[12,13],[52,53],[53,52],[8,15]], busy: [0,4,14,16,51,55], disputed: [9] },
 		hi3516ev300: { coils: [[10,11],[63,67],[11,10],[14,12],[40,41]], busy: [0,4,7,28,30,31,38,42,52,64,65,66,72] },
 		hi3518ev100: { coils: [[39,38]], busy: [24,26,49,74] },
-		hi3518ev200: { coils: [[1,2],[65,64],[64,65],[63,64],[33,34],[61,60]], busy: [3,24,35,47,48] },
+		hi3518ev200: { coils: [[1,2],[65,64],[64,65],[63,64],[33,34],[61,60]], busy: [3,24,35,47,48,54] },
 		hi3518ev300: { coils: [[70,68]], busy: [0,3,13,15,52,53,54,55] },
-		nt98566: { coils: [[225,226]], busy: [132,231,232,233] },
+		nt98566: { coils: [], busy: [108,132,134,171,192,231,232,233], disputed: [225] },
 		ssc30kq: { coils: [[23,24]], busy: [9,10,25,59,60] },
 		ssc325: { coils: [[78,79]], busy: [52] },
 		ssc335: { coils: [[78,79],[61,79]], busy: [37,52,53,66,76,80] },
@@ -48,7 +52,8 @@
 		ssc337de: { coils: [[78,79]], busy: [61,66] },
 		ssc338q: { coils: [[23,24]], busy: [8,10,39,59,60] },
 		ssc377: { coils: [[11,80],[80,81]], busy: [9,12,13] },
-		ssc378de: { coils: [[80,81]], busy: [13] },
+		ssc378de: { coils: [[80,81]], busy: [13,14,23,30,54] },
+		ssc378qe: { coils: [[80,81]], busy: [13,14,23,30,54] },
 		t10: { coils: [[25,26]], busy: [19,20,60,80,81] },
 		t20: { coils: [[25,26]], busy: [61,62,82] },
 		t21: { coils: [[80,79]], busy: [49,50,72,73] },
@@ -75,6 +80,7 @@
 		return {
 			coils: e ? e.coils.map((p) => [p[0], p[1]]) : [],
 			busy: e ? e.busy.slice() : [],
+			disputed: e && e.disputed ? e.disputed.slice() : [],
 			known: !!e,
 		};
 	}

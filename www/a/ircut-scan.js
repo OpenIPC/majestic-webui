@@ -87,7 +87,8 @@
 	// it is to be the filter. Tiers, widening:
 	//   0. the pairs this PART is recorded with, when the caller knows which
 	//      part this is (opts.part, from a/ircut-pads.js)
-	//   1. pairs the wiki has seen on any part
+	//   1. pairs the wiki has seen on any part, except those touching a pad
+	//      the part's own rows dispute (part.disputed)
 	//   2. neighbours within one bank — an H-bridge takes both its inputs from
 	//      one place, and every wiki pair but one is same-bank
 	//   3. any two pads in one bank
@@ -203,7 +204,15 @@
 
 		const part = opts.part || {};
 		(part.coils || []).forEach((p) => add(p[0], p[1]));
-		KNOWN_PAIRS.forEach((p) => add(p[0], p[1]));
+		// A pad this part's boards disagree about -- a coil on one, a reset or
+		// a USB or WiFi enable on another -- is not promoted by the flat list
+		// either. 225/226 is in it from the IVG-N8S, and on a Tapo C530WS,
+		// the same part, 225 is the WiFi enable (OpenIPC/majestic#490).
+		const disputed = {};
+		(part.disputed || []).forEach((n) => { disputed[n] = 1; });
+		KNOWN_PAIRS.forEach((p) => {
+			if (!disputed[p[0]] && !disputed[p[1]]) add(p[0], p[1]);
+		});
 		banks.forEach((pads) => {
 			for (let i = 0; i + 1 < pads.length; i++)
 				if (pads[i + 1] === pads[i] + 1) add(pads[i], pads[i + 1]);

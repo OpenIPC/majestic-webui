@@ -41,13 +41,13 @@ function harvest(markdown) {
 }
 
 const table = (rows) =>
-	'# t\n\n| Processor | IRCUT1 | IRCUT2 | LIGHT IR | RESET | USB_ENA | TESTED BOARDS |\n' +
-	'|---|---|---|---|---|---|---|\n' + rows.join('\n') + '\n';
+	'# t\n\n| Processor | IRCUT1 | IRCUT2 | LIGHT IR | RESET | USB_ENA | WIFI_ENA | TESTED BOARDS |\n' +
+	'|---|---|---|---|---|---|---|---|\n' + rows.join('\n') + '\n';
 
 // ---------------------------------------------------------------------------
 group('harvest: the ordinary row');
 {
-	const p = harvest(table(['| SSC338Q | 23 | 24 | 60 | 10 | 8 | MC800S-V3 |']))
+	const p = harvest(table(['| SSC338Q | 23 | 24 | 60 | 10 | 8 |  | MC800S-V3 |']))
 		.forSoc('ssc338q');
 	check('the part is known', p.known);
 	check('its coils are the pair', JSON.stringify(p.coils) === '[[23,24]]',
@@ -59,21 +59,59 @@ group('harvest: the ordinary row');
 		p.busy.indexOf(800) < 0 && p.busy.indexOf(3) < 0, JSON.stringify(p.busy));
 }
 
-group('harvest: coils outrank another board\'s idea of the same pad');
+group('harvest: coils outrank another board\'s lamp on the same pad');
 {
-	// Two boards, one part, disagreeing: the second calls 23 its reset. The
-	// rows are per board and the costs are not symmetric — demoting a coil
-	// costs a slow scan, driving a reset line costs the camera — so a pad that
-	// is a coil anywhere must survive as a candidate everywhere.
+	// Two boards, one part, disagreeing: the second calls 23 its illuminator.
+	// The rows are per board, and demoting a coil costs its own board a slow
+	// scan, so a pad that is a coil anywhere survives as a candidate.
 	const p = harvest(table([
-		'| SSC338Q | 23 | 24 | 60 | 10 | 8 | board-a |',
-		'| SSC338Q | 40 | 41 | 61 | 23 | 9 | board-b |',
+		'| SSC338Q | 23 | 24 | 60 | 10 | 8 |  | board-a |',
+		'| SSC338Q | 40 | 41 | 23 | 11 | 9 |  | board-b |',
 	])).forSoc('ssc338q');
 	check('both pairs are recorded', p.coils.length === 2, JSON.stringify(p.coils));
 	check('the contested pad is not demoted', p.busy.indexOf(23) < 0,
 		JSON.stringify(p.busy));
+	check('nor disputed', p.disputed.length === 0, JSON.stringify(p.disputed));
 	check('the other board\'s uncontested pads still are',
-		p.busy.indexOf(9) >= 0 && p.busy.indexOf(61) >= 0, JSON.stringify(p.busy));
+		p.busy.indexOf(9) >= 0 && p.busy.indexOf(11) >= 0, JSON.stringify(p.busy));
+}
+
+group('harvest: a coil that is another board\'s reset or network enable is disputed');
+{
+	// OpenIPC/majestic#490: the IVG-N8S has its IR-cut on 225/226 and the Tapo
+	// C530WS, the same NT98566, has its WiFi enable on 225. Coils winning made
+	// the sweep's first trial on a WiFi-only C530WS the one that drops it off
+	// the network. Such a pad gets no prior either way: its pair leaves
+	// `coils`, and the pad stays out of `busy` so its own board is not left
+	// waiting until the very end.
+	for (const [col, row] of [
+		['RESET', '| NT98566 | --- | --- | 232 | 225 | |  | c530ws |'],
+		['USB_ENA', '| NT98566 | --- | --- | 232 | | 225 |  | c530ws |'],
+		['WIFI_ENA', '| NT98566 | --- | --- | 232 | | | 225i | c530ws |'],
+	]) {
+		const p = harvest(table([
+			'| NT98566 | 225 | 226 | 233 | | |  | ivg-n8s |', row,
+		])).forSoc('nt98566');
+		check(col + ': the pair is not tried first',
+			!p.coils.some((q) => q.indexOf(225) >= 0), JSON.stringify(p.coils));
+		check(col + ': the pad is disputed', p.disputed.indexOf(225) >= 0,
+			JSON.stringify(p.disputed));
+		check(col + ': and not left for last', p.busy.indexOf(225) < 0,
+			JSON.stringify(p.busy));
+		check(col + ': its partner is neither', p.busy.indexOf(226) < 0 &&
+			p.disputed.indexOf(226) < 0);
+		check(col + ': both boards\' lamps are still busy',
+			p.busy.indexOf(232) >= 0 && p.busy.indexOf(233) >= 0, JSON.stringify(p.busy));
+	}
+	// The undisputed pair of the same part keeps its place.
+	const q = harvest(table([
+		'| GK7205V200 | 8 | 9 | 15 | 0 | |  | xm |',
+		'| GK7205V200 | 14 | 15 | 4 | 50 | 9i |  | camhi |',
+	])).forSoc('gk7205v200');
+	check('a part keeps the pairs nobody disputes',
+		JSON.stringify(q.coils) === '[[14,15]]', JSON.stringify(q.coils));
+	check('and disputes only the pad another board needs', JSON.stringify(q.disputed) === '[9]',
+		JSON.stringify(q.disputed));
 }
 
 group('harvest: a coil cell naming two pads keeps both');
@@ -86,14 +124,14 @@ group('harvest: a coil cell naming two pads keeps both');
 	// bytes of the generated file because no row in the real table uses the
 	// form yet.
 	const p = harvest(table([
-		'| SSC338Q | 60/59 | 24 | 12 | 10 | 8 | board-a |',
-		'| SSC338Q | 40 | 41 | 13 | 59 | 9 | board-b |',
+		'| SSC338Q | 60/59 | 24 | 12 | 10 | 8 |  | board-a |',
+		'| SSC338Q | 40 | 41 | 59 | 11 | 9 |  | board-b |',
 	])).forSoc('ssc338q');
 	check('the pair takes the first of the two', JSON.stringify(p.coils[0]) === '[60,24]',
 		JSON.stringify(p.coils));
 	check('the second pad of the cell is not demoted', p.busy.indexOf(59) < 0,
 		JSON.stringify(p.busy));
-	check('even though another row calls it a reset',
+	check('even though another row calls it a lamp',
 		p.busy.indexOf(9) >= 0, JSON.stringify(p.busy));
 }
 
