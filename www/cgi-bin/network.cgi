@@ -311,8 +311,12 @@ netapply_outcome() {
 	[ "$t" = "$1" ] && outcome=$o
 }
 
-# What the page tells the owner a finished change came to.
+# What the page tells the owner a finished change came to. A finished change
+# has moved the kernel's address -- to the new one, or back again -- so the
+# cache the signature bar reads is rebuilt here, where the outcome is first
+# seen: nothing else would rebuild it before majestic next restarts (#810).
 netapply_report() {
+	[ -n "$1" ] && update_caminfo
 	case "$1" in
 		kept)
 			redirect_to "network.cgi?iface=${edit_iface}" "success" "Network settings kept." ;;
@@ -934,6 +938,21 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 					redirect_back "danger" "Network settings were not saved: $(esc "$out")"
 				fi
 
+				# Where the page follows the camera to: the address that was
+				# typed, taken before update_caminfo below replaces
+				# network_address with the one the kernel still has.
+				to=""
+				[ "$network_mode" = "static" ] && to=$network_address
+
+				# Rebuilt here, before either answer leaves, and not after the
+				# live branch: setnetwork has already renamed the camera, and
+				# the cache is otherwise rebuilt only when majestic restarts.
+				# Done after the apply, as it was, a save that took the live
+				# path skipped it, and the Name field, the signature bar and
+				# the Dashboard went on showing the old name -- the field
+				# reading as though the save had failed (#810).
+				update_caminfo
+
 				if [ -n "$apply_now" ]; then
 					NETAPPLY_WAIT=$netapply_wait NETAPPLY_WAIT_DHCP=$netapply_wait_dhcp setsid netapply "$edit_iface" "$token" "$backup" "$network_mode" </dev/null >/dev/null 2>&1 &
 					# The page that answers must find the change pending, and
@@ -947,16 +966,12 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 						usleep 100000
 					done
 					if [ "$pending_token" = "$token" ] && [ "$pending_phase" != "starting" ] && [ -z "$pending_dead" ]; then
-						to=""
-						[ "$network_mode" = "static" ] && to=$network_address
 						redirect_to "network.cgi?iface=${edit_iface}&applying=${token}&to=${to}" "success" \
 							"Network settings saved. Applying them now."
 					fi
 					[ "$pending_token" = "$token" ] && [ "$pending_phase" = "starting" ] && rm -f /tmp/netapply.pending
 					rm -f "$backup"
 				fi
-
-				update_caminfo
 
 				# $edit_iface, not $network_interface. update_caminfo above
 				# RE-ASSIGNS network_interface to whichever interface carries
