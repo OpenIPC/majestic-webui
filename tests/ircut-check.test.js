@@ -2293,7 +2293,7 @@ function runRest() {
 		{ any: [{ field: 'nightMode.minThreshold', unset: true },
 			{ field: 'nightMode.adcReadout', equals: 'true' }] },
 	]);
-	const ok = (name, cond) => { if (!cond) { console.log('  FAIL ' + name); process.exitCode = 1; } else console.log('  ok   ' + name); };
+	const ok = (name, cond, got) => check(name, cond, got === undefined ? '' : JSON.stringify(got));
 	console.log('sensorDwell: what the schema says about the delays');
 	ok('current majestic: the pin keeps the delays', ic.sensorDwell(now, 'lightSensorPin') === true);
 	ok('current majestic: the ADC keeps them', ic.sensorDwell(now, 'adcReadout') === true);
@@ -2301,4 +2301,64 @@ function runRest() {
 	ok('older majestic: still the ADC', ic.sensorDwell(old, 'adcReadout') === true);
 	ok('no schema: unknown', ic.sensorDwell(null, 'lightSensorPin') === null);
 	ok('no x-requires: unknown', ic.sensorDwell({ properties: {} }, 'adcReadout') === null);
+}
+
+// What the page calls a photocell read from the ADC (#815). Every branch prints
+// a confident name, and the wrong one sends the camera the other way at dusk.
+{
+	const ic = require('../www/a/ircut-check.js');
+	const ok = (name, cond, got) => check(name, cond, got === undefined ? '' : JSON.stringify(got));
+	const says = (hint) => ({ properties: { nightMode: { properties: { adcChannel: { hint: hint } } } } });
+	const MV = says('The SAR ADC input the photocell is wired to: 0 for AIN0, 1 for AIN1. Readings are in millivolts.');
+	const RAW = says('The SADC input the photocell is wired to. Readings are 0-1023.');
+	// The HeimVision PE3020-W as its firmware configures it.
+	const PE = { lightMonitor: true, adcReadout: true, adcInvert: true, adcChannel: 0,
+		minThreshold: 300, maxThreshold: 1500 };
+	const of = (o, schema) => ic.lightAdc(Object.assign({}, PE, o), schema || MV);
+	console.log('lightAdc: the photocell on the ADC');
+	ok('the PE3020-W: decides, on AIN0, in mV',
+		of().decides && of().input === 'AIN0' && of().unit === 'mV', of());
+	ok('high in daylight: night is below the lower level, day above the upper',
+		/^Night below/.test(of().min.title) && /^Day above/.test(of().max.title) &&
+		/to night .* under/.test(of().min.hint) && /to day .* over/.test(of().max.hint), of());
+	const dark = of({ adcInvert: false });
+	ok('low in daylight: the other way round',
+		/^Day below/.test(dark.min.title) && /^Night above/.test(dark.max.title), dark);
+	ok('the names agree with the marks on the chart', [true, false].every((inv) => {
+		const nm = Object.assign({}, PE, { adcInvert: inv });
+		const m = ic.monitorView(nm, { night_mode_source: 3, night_adc_raw: 1 }).marks;
+		const a = ic.lightAdc(nm, MV);
+		return a.min.title.toLowerCase().indexOf(m[0].label + ' ' + m[0].side) === 0 &&
+			a.max.title.toLowerCase().indexOf(m[1].label + ' ' + m[1].side) === 0;
+	}));
+	ok('the page\'s own controls hold text', of({ adcReadout: 'true', adcInvert: 'true',
+		adcChannel: '1', minThreshold: '300', maxThreshold: '1500', lightSensorPin: '' }).decides);
+	ok('ADC off: no photocell', of({ adcReadout: false }) === null && of({ adcReadout: 'false' }) === null);
+	ok('a sensor pin outranks it', !of({ lightSensorPin: 66 }).decides);
+	ok('...and GPIO 0 is a pin, typed or as text',
+		!of({ lightSensorPin: 0 }).decides && !of({ lightSensorPin: '0' }).decides);
+	ok('one level missing decides nothing', !of({ minThreshold: '' }).decides && !of({ minThreshold: '' }).both);
+	ok('a level of 0 is a level', of({ minThreshold: 0 }).decides);
+	ok('levels crossed or equal decide nothing',
+		!of({ minThreshold: 1500, maxThreshold: 300 }).decides && !of({ maxThreshold: 300 }).decides);
+	ok('raw counts are not called millivolts, nor the input AIN',
+		of({}, RAW).unit === '' && of({}, RAW).input === 'ADC 0' &&
+		/own units/.test(of({}, RAW).min.hint), of({}, RAW));
+	ok('a part with one input names no channel', of({ adcChannel: undefined }).input === 'ADC');
+	ok('no schema: no unit', ic.lightAdc(PE, null).unit === '');
+	const line = (o) => ic.monitorView(PE, { night_mode_source: 3, night_adc_raw: 40 }, 0, o);
+	ok('the live line uses the unit it is given', /in millivolts\. /.test(line({ adcUnit: 'mV' }).line) &&
+		line({ adcUnit: 'mV' }).unit === 'mV' && /own units/.test(line({}).line));
+	const find = (nm, id) => ic.diagnose(Object.assign({}, PE, nm), null, null, {}).filter((f) => f.id === id)[0];
+	const half = find({ minThreshold: undefined }, 'threshold-half');
+	ok('a missing level is asked for by the name on its row',
+		!!half && half.detail.indexOf('Fill in "' + of().min.title + '"') > 0 &&
+		/or clear "Day above/.test(half.detail) && !/gain/.test(half.detail), half);
+	const idle = ic.diagnose({ lightMonitor: true, adcReadout: true }, { src: 4 }, null, {})
+		.filter((f) => f.id === 'auto-active')[0];
+	ok('a photocell with no levels is not "no sensor"',
+		!!idle && !/No sensor is wired/.test(idle.detail) && /photocell/.test(idle.detail), idle);
+	const crossed = find({ minThreshold: 1500, maxThreshold: 300 }, 'thresholds');
+	ok('crossed levels are named the same way',
+		!!crossed && crossed.detail.indexOf(of().max.title) > 0 && !/night threshold/.test(crossed.detail), crossed);
 }

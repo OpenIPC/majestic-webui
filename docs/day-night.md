@@ -185,3 +185,26 @@ made, and what reaches beyond its own header is this:
   is deciding when the sun or the clock handed back (`night_sun_state`), and
   when the dark hours are refusing a day (`night_window_closed`,
   `night_days_refused_total`). A gauge the camera did not publish adds nothing.
+
+## A photocell on the ADC
+
+With the light read from the ADC, the two thresholds are a photocell's levels,
+and everything the page says about them comes from one place, `lightAdc()` in
+`ircut-check.js` (#815):
+
+- **Named by direction, never by key.** The keys were named for sensor gain,
+  where high is dark. A photocell that reads high in daylight goes to night
+  under the "day" one, so the rows, the findings and the chart's marks all take
+  their words from which way the reading runs.
+- **It decides only as the camera would have it.** A sensor pin on the map
+  outranks it, GPIO 0 included, and a pair with the lower level not under the
+  upper one decides nothing. Only while it decides does the page put away what
+  the exposure mode alone reads: what day and night go by, and its set times.
+  They keep their values and come back when it stops. The two delays and the
+  time between checks stay, with the schema's own notes on them.
+- **The sun is not only the switching's.** A white lamp can follow it whatever
+  decides day and night, so the strip stays for a lamp that does, and the place
+  stays always: the lamp's choice is held back until it is said.
+- **The unit is the camera's to give.** Parts differ, millivolts or raw counts,
+  and the schema says which only in the text of the ADC channel. A camera that
+  does not say gets "the ADC's own units".

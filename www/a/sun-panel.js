@@ -465,6 +465,8 @@
 		return {
 			// After a save or a reset the fields hold new values: draw them.
 			sync: () => { asked = null; ask(); },
+			// After a programmatic edit, which fires no event onChange hears.
+			repaint: paint,
 			destroy: () => {
 				clearInterval(refresh);
 				clearTimeout(timer);
