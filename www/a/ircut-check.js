@@ -461,10 +461,20 @@
 			// So this is settled from the configuration, which says which of
 			// the two it is, before the gauge is consulted at all.
 			if (has(nm.minThreshold) !== has(nm.maxThreshold)) {
+				// A photocell's rows have names of their own, by direction.
+				const adc = lightAdc(nm);
 				out.push({
 					id: 'threshold-half', level: 'warning',
 					title: 'Day/night is set up half-way',
-					detail: 'Only one of the two sensor thresholds is filled ' +
+					detail: adc ? 'Only one of the photocell\'s two levels is ' +
+						'filled in, and the camera wants both or neither: ' +
+						'with one, nothing switches day or night however dark ' +
+						'it gets. Fill in "' +
+						(has(nm.maxThreshold) ? adc.min : adc.max).title +
+						'" as well, or clear "' +
+						(has(nm.maxThreshold) ? adc.max : adc.min).title +
+						'" to let the camera decide from its own exposure.'
+						: 'Only one of the two sensor thresholds is filled ' +
 						'in, and the camera wants both or neither: with one it ' +
 						'sets up no light monitor at all, so nothing switches ' +
 						'day or night however dark it gets. Fill in ' +
@@ -483,7 +493,9 @@
 				out.push({
 					id: 'auto-active', level: 'info',
 					title: 'Automatic day/night is watching the exposure',
-					detail: 'No sensor is wired and no thresholds are set, so ' +
+					detail: (on(nm.adcReadout)
+						? 'The photocell on the ADC has no levels set, so '
+						: 'No sensor is wired and no thresholds are set, so ') +
 						'the camera decides from its own exposure state: night ' +
 						'when the sensor runs out of shutter and gain, day when ' +
 						'the gain settles back down. Nothing needs calibrating; ' +
@@ -601,7 +613,17 @@
 		// runs. Equal is not "no hysteresis but workable" — it is the same
 		// reading deciding both directions.
 		const lo = pin(nm.minThreshold), hi = pin(nm.maxThreshold);
-		if (lo !== null && hi !== null && lo >= hi) {
+		if (lo !== null && hi !== null && lo >= hi && on(nm.adcReadout)) {
+			const adc = lightAdc(nm);
+			out.push({
+				id: 'thresholds', level: 'warning',
+				title: 'The two light levels leave no band between them',
+				detail: '"' + adc.min.title + '" (' + lo + ') has to be lower ' +
+					'than "' + adc.max.title + '" (' + hi + '). As they are, ' +
+					'the photocell decides nothing.',
+				fix: 'nightMode',
+			});
+		} else if (lo !== null && hi !== null && lo >= hi) {
 			out.push({
 				id: 'thresholds', level: 'warning',
 				title: 'Day and night thresholds leave no hysteresis',
@@ -1642,8 +1664,63 @@
 			'than that does not switch it. ';
 	}
 
+	// The photocell on the ADC, as the settings page has to describe it: which
+	// input it is on, whether it is what decides, and what each of the two
+	// levels does. null where the light is not read from the ADC.
+	//
+	// `nm` may hold the page's own controls, so values arrive as text as well
+	// as typed. What decides is the camera's rule: a sensor pin (GPIO 0 is one)
+	// comes first, and a pair decides only with the lower level under the
+	// upper one. The automatic day/night switch is deliberately not asked: off,
+	// nothing decides, and the pair still outranks the exposure once it is on.
+	//
+	// The levels are named by direction, never by their keys. Those were named
+	// for sensor gain, where high is dark; a photocell that reads high in
+	// daylight goes to night under the "day" one (#815).
+	function lightAdc(nm, schema) {
+		nm = nm || {};
+		if (!on(nm.adcReadout)) return null;
+		const lo = pin(nm.minThreshold), hi = pin(nm.maxThreshold);
+		const both = lo !== null && hi !== null;
+		const words = adcWords(schema);
+		const ch = pin(nm.adcChannel);
+		const bright = on(nm.adcInvert);
+		const tail = words.unit ? '' : ' In the ADC\'s own units.';
+		const level = (night, below) => ({
+			title: (night ? 'Night' : 'Day') + (below ? ' below' : ' above') +
+				' this reading',
+			hint: (night ? 'The camera goes to night'
+				: 'The camera comes back to day') + ' once the photocell reads ' +
+				(below ? 'under this. Keep it below the other level.'
+					: 'over this. Keep it above the other level.') + tail,
+		});
+		return {
+			input: ch === null ? 'ADC' : words.input + ch,
+			unit: words.unit,
+			both: both,
+			decides: both && lo < hi && !has(nm.lightSensorPin),
+			min: level(bright, true),
+			max: level(!bright, false),
+		};
+	}
+
+	// What this camera calls an ADC input and what its readings are in. The
+	// parts differ -- millivolts on some, raw counts on others -- and the
+	// schema says which only in the channel's own text, so that is where it is
+	// read. A camera that does not say gets no unit rather than a guess.
+	function adcWords(schema) {
+		const f = ((((schema || {}).properties || {}).nightMode || {})
+			.properties || {}).adcChannel || {};
+		const text = (f.hint || '') + ' ' + (f.help || '');
+		return {
+			input: /\bAIN\d/.test(text) ? 'AIN' : 'ADC ',
+			unit: /\bmillivolts?\b/i.test(text) ? 'mV' : '',
+		};
+	}
+
 	function monitorView(nm, v, ageS, opts) {
 		const dwell = (opts || {}).dwell || {};
+		const adcUnit = (opts || {}).adcUnit || '';
 		nm = nm || {};
 		if (!v) return null;
 		const src = ('night_mode_source' in v) ? v.night_mode_source : null;
@@ -1908,7 +1985,8 @@
 				// stand on the camera that has no plot.
 				line: modeWord +
 					'Comparing the light sensor on the ADC pad against the ' +
-					'thresholds, in the ADC\'s own units. ' +
+					'thresholds, in ' + (adcUnit === 'mV' ? 'millivolts'
+						: 'the ADC\'s own units') + '. ' +
 					(bright
 						? 'It reads high in daylight, so night is below the lower '
 							+ 'threshold and day again above the upper one. '
@@ -1926,7 +2004,7 @@
 							+ 'nothing to plot.'
 						: '') +
 					lampNote,
-				unit: '',
+				unit: adcUnit,
 			};
 		}
 		// The monitor is on and the daemon says nothing is driving it. The
@@ -1955,7 +2033,7 @@
 		wiringKey: wiringKey, settledBy: settledBy, follows: follows,
 		mode: mode, unfittedOffer: unfittedOffer,
 		motorDriven: motorDriven, motorLine: motorLine,
-		projector: projector, sensorDwell: sensorDwell,
+		projector: projector, sensorDwell: sensorDwell, lightAdc: lightAdc,
 		stats: stats, irLook: irLook, colourLook: colourLook,
 		look: look, lookAt: lookAt,
 		verdict: verdict, probe: probe, snapshot: snapshot, refusal: refusal,

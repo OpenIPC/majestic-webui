@@ -1873,6 +1873,7 @@
 		document.getElementById('mj-apply-btn').addEventListener('click', applyReload);
 
 		applyVisibility();
+		showSchedule();
 		paintEnumHolds();
 		layoutCols();
 		paintStock();
@@ -9262,7 +9263,8 @@
 				marks: view.marks,
 				fmt: view.mode === 'auto'
 					? (x) => (x >= 10 ? String(Math.round(x)) : x.toFixed(1)) + 'x'
-					: undefined,
+					: view.unit ? (x) => Math.round(x) + ' ' + view.unit
+						: undefined,
 			});
 			monKey = key;
 		}
@@ -9278,7 +9280,7 @@
 		return { dwell: {
 			pin: IRCUT.sensorDwell(state.schema, 'lightSensorPin'),
 			adc: IRCUT.sensorDwell(state.schema, 'adcReadout'),
-		} };
+		}, adcUnit: (IRCUT.lightAdc(nightCfg(), state.schema) || {}).unit };
 	}
 
 	// The settings whose value decides what the filter test measures: which pad
@@ -9682,7 +9684,8 @@
 	// anything having to remember to.
 	// The caller resolves the field first and does not build a chip without
 	// one, so this reads it straight: a chip that cannot write is worse than no
-	// chip, because it still states a signal level.
+	// chip, because it still states a signal level. `inert` is why the polarity
+	// is not in use, or '' where it is.
 	function polarityChip(pol, inert) {
 		const f = pinField(pol.invert);
 		const b = el('button', 'mj-pol' + (inert ? ' mj-pol-off' : ''));
@@ -9691,7 +9694,7 @@
 			const on = !toBool(f.getValue());
 			b.textContent = on ? pol.on : pol.off;
 			b.title = inert
-				? 'Not in use while both coils are wired. Press to clear it.'
+				? inert + ' Press to clear it.'
 				: 'Press to flip: ' + (on ? pol.off : pol.on);
 		};
 		b.addEventListener('click', (e) => {
@@ -9730,7 +9733,86 @@
 	// the switch took them off the page on exactly the cameras that use them.
 	// Their x-requires notes say when they are not in use.
 	const LEGACY_KEYS = ['minThreshold', 'maxThreshold'];
-	const AUTO_KEYS = ['autoNightGain', 'autoDayGain'];
+	const AUTO_KEYS = ['autoNightGain', 'autoDayGain', 'autoNightLuma'];
+
+	// ── the photocell on the ADC ────────────────────────────────────────────
+	//
+	// The same two thresholds, read against a photocell's voltage. What they
+	// mean then is IRCUT.lightAdc's to say; this puts it on the rows. Asked of
+	// the page's own controls, so an edit is followed before it is saved.
+	const PHOTOCELL_KEYS = ['lightSensorPin', 'adcReadout', 'adcInvert',
+		'adcChannel', 'minThreshold', 'maxThreshold'];
+	function nightValue(k) {
+		const f = pinField(k);
+		return f ? f.getValue() : nightCfg()[k];
+	}
+	function photocell() {
+		if (!IRCUT) return null;
+		const nm = {};
+		PHOTOCELL_KEYS.forEach((k) => { nm[k] = nightValue(k); });
+		return IRCUT.lightAdc(nm, state.schema);
+	}
+
+	// Choices of the exposure mode only, so nothing reads them while the
+	// photocell decides: what day and night go by, and its set times. They
+	// come back the moment it stops deciding, holding what they held (#815).
+	const SCHEDULE_KEYS = ['switchBy', 'nightFrom', 'dayFrom', 'windowMinutes'];
+	// Runs after the visibleWhen pass, which has just put each of these where
+	// its own rule wants it; `switchBy` has no rule and is put back here.
+	function showSchedule() {
+		const cell = photocell();
+		const off = !!cell && cell.decides;
+		SCHEDULE_KEYS.forEach((k) => {
+			const f = pinField(k);
+			if (!f) return;
+			if (off) f.p.style.display = 'none';
+			else if (!visConds(f.schema.visibleWhen).length) f.p.style.display = '';
+		});
+		if (state.sunPanel) state.sunPanel.repaint();
+	}
+
+	// The angles' own rule names what can ask the sun: the switching, and the
+	// white lamp. With the photocell deciding, only the lamp still can.
+	// Where the camera is stays on the page either way: the lamp's choice of
+	// the sun is held back until it is said, and this is where to say it.
+	function sunVisible(night) {
+		const cell = photocell();
+		if (!cell || !cell.decides) return fieldVisible({ sub: night.schema, dot: night.dot });
+		return visConds(night.schema.visibleWhen).some((c) =>
+			c.field !== 'switchBy' && visMatches(c, nightValue(c.field)));
+	}
+
+	// The words: the two levels' names, and the switch above them. Off the
+	// ADC each row goes back to what the schema calls it.
+	let photocellSaid = '';
+	function paintPhotocell() {
+		const cell = photocell();
+		[['minThreshold', 'min'], ['maxThreshold', 'max']].forEach(([k, side]) => {
+			const f = pinField(k);
+			if (f) f.rename(cell && cell[side], cell ? cell.unit : '');
+		});
+		if (state.legacyBox) {
+			const p = state.legacyBox.closest('.mj-row');
+			p.querySelector('.form-label').textContent =
+				cell ? 'Photocell levels' : 'Legacy settings';
+			p.querySelector('.hint').textContent = cell ? legacyHint(cell) : legacyHint(null);
+		}
+		// The wiring list only when its row reads differently: rebuilding it on
+		// every keystroke would take the focus out from under a press on it.
+		const said = JSON.stringify(cell);
+		if (said !== photocellSaid) {
+			photocellSaid = said;
+			if (state.ircutRoles) state.ircutRoles();
+		}
+	}
+	function legacyHint(cell) {
+		return cell
+			? 'On: the photocell on ' + cell.input + ' is compared with the two ' +
+				'levels below. Off: both are cleared, and the camera decides ' +
+				'from its own exposure.'
+			: 'Off: the camera decides from its own exposure. On: the older pair ' +
+				'of thresholds, in raw sensor gain.';
+	}
 
 	function legacyOn() {
 		return ['minThreshold', 'maxThreshold']
@@ -9838,7 +9920,7 @@
 				updateDirty();
 			},
 			initial: (field) => state.initial[field.dot],
-			visible: () => fieldVisible({ sub: night.schema, dot: night.dot }),
+			visible: () => sunVisible(night),
 			onChange: (fn) => {
 				if (!form) return null;
 				const h = () => fn();
@@ -9892,12 +9974,9 @@
 			'</span></span>' +
 			// What the pair is compared AGAINST is not the switch's to decide:
 			// with the light level read from the ADC these same two fields are
-			// read in the ADC's units instead of in sensor gain. Naming only the
-			// gain sent an operator setting up a photocell looking for another
-			// switch, and this is the one that reveals the fields they need.
-			'<div class="hint text-secondary">Off: the camera decides from its own ' +
-			'exposure. On: the older pair of thresholds — raw sensor gain, or the ' +
-			'ADC reading where that is the source.</div>';
+			// a photocell's levels, and the switch is named for them. The words
+			// are paintPhotocell()'s, so they follow that choice as it is made.
+			'<div class="hint text-secondary"></div>';
 		const box = p.querySelector('input');
 		const word = p.querySelector('.mj-state');
 		const paint = () => {
@@ -9925,6 +10004,14 @@
 		anchor.parentNode.insertBefore(p, anchor);
 		state.legacyBox = box;
 		showLegacy(box.checked);
+		paintPhotocell();
+		// On `change` and not `input`: a level being retyped is empty for a
+		// moment, and rows appearing above it would move it from under the
+		// cursor. runVisibility() carries every programmatic edit.
+		PHOTOCELL_KEYS.forEach((k) => {
+			const f = pinField(k);
+			if (f) f.control.addEventListener('change', showSchedule);
+		});
 	}
 
 	// refresh() re-reads the config and pushes it into every control, so the
@@ -10072,7 +10159,7 @@
 	function fieldName(f) {
 		const key = f.dot.slice(f.dot.lastIndexOf('.') + 1);
 		const role = f.dot.indexOf('nightMode.') === 0 ? roleName(key) : '';
-		return role || (f.schema && f.schema.title) || titleCase(key);
+		return role || f.named || (f.schema && f.schema.title) || titleCase(key);
 	}
 
 	// Which of the fields this save asked the camera to REMOVE are still
@@ -11262,7 +11349,12 @@
 				// ordinary switched one and name a pad nothing drives.
 				const lamp = r.key === 'backlightPin' ? pwmLamp('IR')
 					: r.key === 'whiteLightPin' ? pwmLamp('white') : null;
-				const set = a[r.key] !== undefined || !!lamp;
+				// A photocell on an ADC input has no pad on this chip, and is as
+				// connected as one that has. A pin assigned here outranks it on
+				// the camera, GPIO 0 included, so it does in this row too (#815).
+				const cell = r.key === 'lightSensorPin' && a[r.key] === undefined
+					? photocell() : null;
+				const set = a[r.key] !== undefined || !!lamp || !!cell;
 				if (!set) row.classList.add('mj-ircut-role-unset');
 				const dot = el('span', 'mj-ircut-rdot');
 				dot.style.background = set ? r.color : '';
@@ -11274,7 +11366,11 @@
 				const h = el('em');
 				h.textContent = lamp
 					? lamp.hint
-					: r.hint;
+					: cell
+						? 'photocell on the ADC' + (cell.decides ? ''
+							: cell.both ? ', with its two levels the wrong way round'
+								: ', waiting for its two levels')
+						: r.hint;
 				t.appendChild(h);
 				row.appendChild(t);
 				// The polarity chip: what this pad does in its active state, in
@@ -11315,8 +11411,12 @@
 				// active-low chip reachable for one: the invert is applied to
 				// the duty just as it is to a switched pad, so a dimmable lamp
 				// wired the other way round needs the same control.
-				if (pol && polF && (set || stored) && (applies || stored)) {
-					row.appendChild(polarityChip(pol, !applies));
+				// A photocell's voltage has a polarity of its own, on its own row:
+				// the pad's says nothing about it, and shows only to be cleared.
+				if (pol && polF && (set || stored) && ((applies && !cell) || stored)) {
+					row.appendChild(polarityChip(pol, !applies
+						? 'Not in use while both coils are wired.'
+						: cell ? 'Not in use while no sensor pin is set.' : ''));
 				}
 				const pin = el('span', 'mj-ircut-rpin');
 				// The pad, where the camera could say which one the channel
@@ -11324,14 +11424,14 @@
 				// which is the one thing that is certainly untrue here.
 				pin.textContent = lamp
 					? (lamp.pin === undefined ? lamp.channel : String(lamp.pin))
-					: (set ? String(a[r.key]) : 'not set');
+					: cell ? cell.input : (set ? String(a[r.key]) : 'not set');
 				row.appendChild(pin);
 				// `!lamp`, because a dimmable lamp reaches here with no pad of
 				// its own in the assignment and would otherwise be accused of
 				// naming a pin this processor does not have. Its pad, where the
 				// camera reports one, is the camera's own answer and is drawn
 				// like any other.
-				if (set && !onChip && !lamp) {
+				if (set && !onChip && !lamp && !cell) {
 					// Configured, but this kernel reports no such pad — a config
 					// from another SoC, or a hand-edited yaml. Saying so beats a
 					// row that points at a pad which is not drawn.
@@ -11946,6 +12046,7 @@
 
 	function runVisibility() {
 		(state.visUpdaters || []).forEach(u => u());
+		showSchedule();
 		paintEnumHolds();
 		// a saved edit can have met or broken a requirement on this page
 		(state.reqUpdaters || []).forEach(u => u.paint());
@@ -14420,7 +14521,39 @@
 			row.paint();
 		}
 
-		return { dot, key, schema: sub, type, control, p, getValue, setValue, pushes, setStock };
+		// Another name, hint and unit for this row while a setting beside it
+		// changes what its number means; null puts back the schema's. The range
+		// and named values after the hint are not part of it and stay.
+		const given = desc;
+		const row = { dot, key, schema: sub, type, control, p, getValue, setValue, pushes, setStock };
+		row.rename = (as, inUnit) => {
+			const said = (node, t) => {
+				if (!node || node.dataset.hl === t) return;
+				node.dataset.hl = t;
+				node.textContent = '';
+				node.appendChild(hi(t));
+			};
+			const was = desc;
+			desc = as ? as.title : given;
+			row.named = as ? as.title : '';
+			said(p.querySelector('.form-label [data-hl]'), desc);
+			said(p.querySelector('.mj-hint-txt [data-hl]'), as ? as.hint : (sub.hint || ''));
+			const more = p.querySelector('.mj-help');
+			if (more) nameHelpMark(more, desc);
+			const reset = p.querySelector('.mj-reset');
+			if (reset) reset.setAttribute('aria-label',
+				reset.getAttribute('aria-label').replace(was, () => desc));
+			const box = p.querySelector('.input-group');
+			let u = box && box.querySelector('.mj-unit');
+			const want = as ? inUnit : unit;
+			if (!want) {
+				if (u) u.remove();
+			} else if (box) {
+				if (!u) box.appendChild(u = el('span', 'input-group-text mj-unit'));
+				u.textContent = want;
+			}
+		};
+		return row;
 	}
 
 	function updateDirty() {
@@ -14457,6 +14590,7 @@
 		// the test button does: the pads are assigned by the map, and the map
 		// funnels through this and nothing else.
 		state.repaint.forEach((fn) => fn());
+		paintPhotocell();
 	}
 
 	// One visibility rule for both buttons: show each only while its action can
