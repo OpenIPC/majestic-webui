@@ -113,6 +113,16 @@ does **not** share that markup — its live tab is built client-side by
   advancing stands down while ICE is not up**: a stall there is the restart's
   to mend, and retiring the session tears it down mid-restart.
 
+- **`/ws/video` is a format as much as a route.** `MajesticSignal.videoUrl()`
+  builds the socket for both players that read it, and `opts.path` with
+  `opts.query` names another route speaking the same format. A player given one
+  never tries the data channel, which only carries this camera's own streams.
+  The one user is the Compare page (`compare.cgi`, reached by URL), whose second
+  picture is another camera's, read over NETIP by majestic. **Both of its
+  pictures use the socket and never WebRTC**, and when one needs the software
+  decoder both take it: a difference on screen has to be the cameras' and not
+  two decoders'.
+
 ## The Live page
 
 **Settings-free by design.** It is the page every user of the future multi-user

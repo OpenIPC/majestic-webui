@@ -103,19 +103,12 @@ window.MajesticWasm = (function () {
 		let feedObj = null, dcBlocked = false, feedName = 'websocket';
 		// Why the channel ended, for the page's word on which feed is in use.
 		let dcEnded = null;
-		// majestic's spelling of a stream id; preview-signal.js says why.
-		function streamQuery(n) {
-			const S = window.MajesticSignal;
-			if (S && S.streamQuery) return S.streamQuery(n);
-			const id = Math.max(0, n | 0), cam = Math.floor(id / 3);
-			return 'stream=' + (id % 3) + (cam > 0 ? '&camera=' + cam : '');
-		}
 		function wsUrl(n) {
+			const S = window.MajesticSignal;
+			if (S && S.videoUrl) return S.videoUrl(n, opts);
 			const proto = location.protocol === 'https:' ? 'wss' : 'ws';
-			const ep = window.MajesticSignal && window.MajesticSignal.endpoint
-				? window.MajesticSignal.endpoint(opts)
-				: { base: proto + '://' + location.host, query: '' };
-			return ep.base + '/ws/video?' + streamQuery(n) + ep.query;
+			const id = Math.max(0, n | 0), cam = Math.floor(id / 3);
+			return proto + '://' + location.host + '/ws/video?stream=' + (id % 3) + (cam > 0 ? '&camera=' + cam : '');
 		}
 		function closeFeed() {
 			if (!feedObj) return;
@@ -280,7 +273,7 @@ window.MajesticWasm = (function () {
 				}
 			};
 			const D = DC();
-			const wantFeed = !dcBlocked && !!(D && D.eligible && D.eligible());
+			const wantFeed = !opts.path && !dcBlocked && !!(D && D.eligible && D.eligible());
 			worker.postMessage({
 				type: 'start',
 				url: wsUrl(stream),
