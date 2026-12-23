@@ -85,7 +85,7 @@
 		// that channel is on.
 		//
 		// `cameraFn` is the source on screen, for a page that can show more than
-		// one. /image.jpg takes a CAMERA (?channel=), so a snapshot of a USB
+		// one. /image.jpg takes a CAMERA (?camera=), so a snapshot of a USB
 		// webcam is that camera's own frame rather than the on-board sensor's —
 		// which is what the button appears to promise, and what it silently did
 		// not do before there was a way to ask which camera was playing.
@@ -133,7 +133,7 @@
 			btn.__mjSyncSnapshot = sync;
 			btn.addEventListener('click', () => {
 				btn.disabled = true;
-				const q = cam() > 0 ? '?channel=' + cam() : '';
+				const q = cam() > 0 ? '?camera=' + cam() : '';
 				apiFetch('/image.jpg' + q,
 					{ credentials: 'same-origin', cache: 'no-store' })
 					.then(r => { if (!r.ok) throw new Error(r.status); return r.blob(); })

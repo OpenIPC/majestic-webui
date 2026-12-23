@@ -1360,19 +1360,19 @@ function initAll() {
 				// video1.enabled and the JPEG track jpeg.rtsp, and a URL that
 				// 404s is worse than no URL at all.
 				if (st.rtsp) {
-					row('rtsp://' + addr + '/stream=' + num(st.id),
+					row('rtsp://' + addr + '/stream=' + num(st.subtype) + '?camera=' + num(src.camera),
 						'RTSP ' + what + ' stream.');
 				}
 				if (S.family(st) === 'nal') {
 					row('<span class="ep-ws"></span>://' + host +
-						'/ws/video?stream=' + num(st.id),
+						'/ws/video?camera=' + num(src.camera) + '&stream=' + num(st.subtype),
 						'Low-latency ' + what + ' stream (fMP4/MSE).');
 				} else {
 					row('<span class="ep-http"></span>://' + host +
-						'/mjpeg?channel=' + num(src.camera),
+						'/mjpeg?camera=' + num(src.camera),
 						'MJPEG video stream.');
 					row('<span class="ep-http"></span>://' + host +
-						'/image.jpg?channel=' + num(src.camera),
+						'/image.jpg?camera=' + num(src.camera),
 						'Snapshot in JPEG format.');
 				}
 			});

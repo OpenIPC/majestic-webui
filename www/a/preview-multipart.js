@@ -38,7 +38,7 @@ window.MajesticMultipart = (function () {
 	// Every transport in this UI is attached with a stream_id, so this one is
 	// too — a caller should not have to know which of them speaks a different
 	// language. The camera is derived from it, because /mjpeg takes a CAMERA in
-	// ?channel=: there is one MJPEG stream per camera and no subtype to choose
+	// ?camera=: there is one MJPEG stream per camera and no subtype to choose
 	// between. Camera 0 is served at the bare path.
 	function cameraOf(streamId) { return Math.floor((streamId | 0) / 3); }
 
@@ -47,7 +47,7 @@ window.MajesticMultipart = (function () {
 	// never reopen the connection.
 	function urlFor(camera) {
 		const q = [];
-		if ((camera | 0) > 0) q.push('channel=' + (camera | 0));
+		if ((camera | 0) > 0) q.push('camera=' + (camera | 0));
 		q.push('t=' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
 		return '/mjpeg?' + q.join('&');
 	}

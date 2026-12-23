@@ -36,9 +36,21 @@ window.MajesticSignal = (function () {
 		return { base: base, query: session ? '&session=' + encodeURIComponent(session) : '' };
 	}
 
+	// A stream id (3*camera + kind, the UI's own number for a stream) spelt
+	// the way majestic's /ws/webrtc and /ws/video take it: `stream` is the
+	// kind alone (0 main, 1 sub) and `camera` the view, refused outright when
+	// it is anything else. Camera 0 keeps the bare ?stream=K, the same URL a
+	// single-camera board has always had. Sending the id itself as `stream`
+	// asked camera 2 for stream=6, which majestic refuses.
+	function streamQuery(stream) {
+		const id = Math.max(0, stream | 0);
+		const cam = Math.floor(id / 3);
+		return 'stream=' + (id % 3) + (cam > 0 ? '&camera=' + cam : '');
+	}
+
 	function url(stream, ep) {
 		const e = endpoint(ep);
-		return e.base + '/ws/webrtc?stream=' + (stream | 0) + e.query;
+		return e.base + '/ws/webrtc?' + streamQuery(stream) + e.query;
 	}
 
 	// Open one socket for `stream`. `on` maps what the camera sends to the
@@ -149,6 +161,6 @@ window.MajesticSignal = (function () {
 		try { share.trace(what, detail); } catch (e) { /* the share page's, not ours */ }
 	}
 
-	return { open: open, url: url, endpoint: endpoint, parseCam: parseCam, sdpPort: sdpPort, iceOf: iceOf,
+	return { open: open, url: url, streamQuery: streamQuery, endpoint: endpoint, parseCam: parseCam, sdpPort: sdpPort, iceOf: iceOf,
 		shareTrace: shareTrace };
 })();

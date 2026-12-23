@@ -93,9 +93,28 @@
 	// configured-but-absent stays out of a picker: it is real, and the settings
 	// page is where that is dealt with, but offering it as something to watch
 	// would be offering a black rectangle.
+	//
+	// A camera that only repeats another is left out too. On a two-sensor
+	// board whose backend makes no combined picture, majestic shows sensor 0
+	// as camera 0 and again as camera 1, the same stream rather than a second
+	// encode: camera 1's streams carry camera 0's ids. Offered as its own
+	// entry, it read as a third sensor. The ids are the evidence, so a board
+	// whose camera 0 is a real combined picture keeps all of its cameras.
+	function repeats(source, list) {
+		const own = streams(source);
+		return own.length > 0 && own.every(st => {
+			if (typeof st.id !== 'number') return false;
+			const owner = Math.floor(st.id / 3);
+			return owner !== (source.camera | 0) &&
+				list.some(o => o && o !== source && (o.camera | 0) === owner &&
+					streams(o).some(x => x.id === st.id));
+		});
+	}
+
 	function watchableSources(sources) {
-		return (Array.isArray(sources) ? sources : [])
+		const list = (Array.isArray(sources) ? sources : [])
 			.filter(s => streams(s).length > 0);
+		return list.filter(s => !repeats(s, list));
 	}
 
 	// Whether a chooser is worth building at all. One source is the overwhelming
