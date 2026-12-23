@@ -1,8 +1,8 @@
-// The colour chart arithmetic (www/a/compare-color.js). It fails silently in
+// The colour chart arithmetic (lab/www/a/compare-color.js). It fails silently in
 // the plainest sense: every mistake still fills the table with numbers.
 'use strict';
 const { check, group, done } = require('./assert');
-const C = require('../www/a/compare-color.js');
+const C = require('../lab/www/a/compare-color.js');
 
 const near = (a, b, eps) => Math.abs(a - b) <= eps;
 
@@ -102,7 +102,7 @@ group('a chart is told from anything else on a lattice');
 	check('nor a row that darkens in colour', !is((i) => (i === 20 ? [200, 60, 60] : C.PATCHES[i].rgb)));
 }
 
-const Chart = require('../www/a/compare-chart.js');
+const Chart = require('../lab/www/a/compare-chart.js');
 group('what the finder is given, and what it gives back');
 {
 	const img = { data: new Uint8ClampedArray(4 * 2 * 4).fill(255) };

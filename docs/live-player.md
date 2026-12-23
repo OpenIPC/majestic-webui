@@ -117,7 +117,7 @@ does **not** share that markup — its live tab is built client-side by
   builds the socket for both players that read it, and `opts.path` with
   `opts.query` names another route speaking the same format. A player given one
   never tries the data channel, which only carries this camera's own streams.
-  The one user is the Compare page (`compare.cgi`, reached by URL), whose second
+  The one user is the Compare page (`lab/`, which no camera ships), whose second
   picture is another camera's, read over NETIP by majestic. **Both of its
   pictures use the socket and never WebRTC**, and when one needs the software
   decoder both take it: a difference on screen has to be the cameras' and not

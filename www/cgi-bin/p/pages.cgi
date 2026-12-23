@@ -55,8 +55,6 @@ page_label() {
 	# Reached from a page rather than from the bar
 	editor)         printf '%s' "Text Editor" ;;
 	factory-reset)  printf '%s' "Factory reset" ;;
-	# For tuning the picture; not in any nav, reachable by URL
-	compare)        printf '%s' "Compare" ;;
 	# FPV builds only; not in any nav, reachable by URL
 	wfb)            printf '%s' "WFB Settings" ;;
 	# A page with no row prints its own filename. That is visibly wrong on

@@ -1,0 +1,174 @@
+/* The Compare page: exactly the viewport, with the two pictures taking what
+   the controls leave, and scrolling only when the chart's table is open. */
+#page-compare {
+	height: 100vh;
+	display: flex;
+	flex-direction: column;
+}
+#page-compare > .navbar {
+	flex: none;
+}
+#page-compare > main.mj-fullbleed {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-y: auto;
+}
+.cmp {
+	min-height: 100%;
+	display: flex;
+	flex-direction: column;
+}
+.cmp [hidden] {
+	display: none !important;
+}
+.cmp-bar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: end;
+	gap: 0.5rem 0.75rem;
+	padding: 0.5rem 0.75rem;
+}
+.cmp-field {
+	font-size: 0.75rem;
+}
+.cmp-around {
+	flex-basis: 100%;
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	font-size: 0.85rem;
+}
+#cmp-found {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.cmp-cam[aria-pressed="true"] {
+	outline: 2px solid var(--bs-primary);
+}
+.cmp-say {
+	margin: 0;
+	padding: 0.25rem 0.75rem 0.5rem;
+	font-size: 0.85rem;
+	color: var(--bs-secondary-color);
+}
+.cmp #cmp-chart[aria-pressed="true"] {
+	outline: 2px solid var(--bs-primary);
+}
+.cmp-stage {
+	position: relative;
+	flex: 1 0 20rem;
+	display: flex;
+	gap: 2px;
+	background: #000;
+	overflow: hidden;
+	user-select: none;
+	-webkit-user-select: none;
+}
+.cmp-pane {
+	position: relative;
+	flex: 1 1 0;
+	min-width: 0;
+	overflow: hidden;
+	background: #000;
+	cursor: grab;
+	touch-action: none;
+}
+.cmp-stage.cmp-split .cmp-pane {
+	position: absolute;
+	inset: 0;
+}
+.cmp-pic {
+	position: absolute;
+}
+.cmp-pic > * {
+	width: 100%;
+	height: 100%;
+	display: block;
+	object-fit: fill;
+	pointer-events: none;
+}
+.cmp-chip {
+	position: absolute;
+	left: 0.5rem;
+	bottom: 0.5rem;
+	max-width: calc(100% - 1rem);
+	padding: 0.1rem 0.5rem;
+	border-radius: 0.25rem;
+	background: rgba(0, 0, 0, 0.65);
+	color: #fff;
+	font-size: 0.75rem;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+}
+/* In the split each caption stays on its own picture's side. */
+.cmp-split #cmp-theirs .cmp-chip {
+	left: auto;
+	right: 0.5rem;
+}
+/* A wide thing to take hold of, drawn as a thin line. */
+.cmp-divider {
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 24px;
+	margin-left: -12px;
+	cursor: ew-resize;
+	touch-action: none;
+	background: linear-gradient(90deg, transparent 11px, #fff 11px, #fff 13px, transparent 13px);
+}
+.cmp-marks,
+.cmp-marks svg {
+	position: absolute;
+	inset: 0;
+	width: 100%;
+	height: 100%;
+	pointer-events: none;
+}
+.cmp-marks path {
+	fill: none;
+	stroke: #fff;
+	stroke-width: 1;
+	paint-order: stroke;
+	filter: drop-shadow(0 0 1px #000);
+}
+.cmp-mark {
+	position: absolute;
+	width: 1.5rem;
+	height: 1.5rem;
+	margin: -0.75rem 0 0 -0.75rem;
+	padding: 0;
+	border: 2px solid #fff;
+	border-radius: 50%;
+	background: rgba(0, 0, 0, 0.35);
+	color: #fff;
+	font-size: 0.75rem;
+	line-height: 1;
+	cursor: move;
+	pointer-events: auto;
+	touch-action: none;
+}
+.cmp-report {
+	flex: none;
+	font-size: 0.85rem;
+}
+#cmp-result {
+	overflow-x: auto;
+}
+.cmp-table {
+	width: auto;
+	margin: 0 0.75rem 0.75rem;
+	font-variant-numeric: tabular-nums;
+}
+.cmp-table td,
+.cmp-table th {
+	padding-right: 1.25rem;
+	white-space: nowrap;
+}
+.cmp-swatch {
+	display: inline-block;
+	width: 2.5rem;
+	height: 1.1rem;
+	vertical-align: middle;
+	border-radius: 0.2rem;
+}

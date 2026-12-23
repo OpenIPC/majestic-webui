@@ -4,14 +4,17 @@
 <%
 # Two cameras' pictures of one scene, for whoever is tuning this one's: this
 # camera beside another on the network, usually the same hardware on its stock
-# firmware. Not in the menu, because it is of no use to somebody who owns a
-# camera rather than works on one.
+# firmware. It is of no use to somebody who owns a camera rather than works on
+# one, so it lives outside www/ and no camera is shipped it, which is also why
+# it names itself: p/pages.cgi knows only the pages that ship. lab/README.md
+# has how to put it on a camera.
 #
 # full_bleed for the reason live.cgi has: the pictures are the page.
-hide_title=1; full_bleed=1
+page_title="Compare"; hide_title=1; full_bleed=1
 %>
 <%in p/header.cgi %>
 
+<link rel="stylesheet" href="/a/compare.css">
 <div class="cmp">
 	<form class="cmp-bar" id="cmp-form" autocomplete="off">
 		<label class="cmp-field">Other camera
