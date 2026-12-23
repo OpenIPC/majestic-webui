@@ -103,12 +103,19 @@ window.MajesticWasm = (function () {
 		let feedObj = null, dcBlocked = false, feedName = 'websocket';
 		// Why the channel ended, for the page's word on which feed is in use.
 		let dcEnded = null;
+		// majestic's spelling of a stream id; preview-signal.js says why.
+		function streamQuery(n) {
+			const S = window.MajesticSignal;
+			if (S && S.streamQuery) return S.streamQuery(n);
+			const id = Math.max(0, n | 0), cam = Math.floor(id / 3);
+			return 'stream=' + (id % 3) + (cam > 0 ? '&camera=' + cam : '');
+		}
 		function wsUrl(n) {
 			const proto = location.protocol === 'https:' ? 'wss' : 'ws';
 			const ep = window.MajesticSignal && window.MajesticSignal.endpoint
 				? window.MajesticSignal.endpoint(opts)
 				: { base: proto + '://' + location.host, query: '' };
-			return ep.base + '/ws/video?stream=' + (n | 0) + ep.query;
+			return ep.base + '/ws/video?' + streamQuery(n) + ep.query;
 		}
 		function closeFeed() {
 			if (!feedObj) return;
@@ -308,7 +315,12 @@ window.MajesticWasm = (function () {
 						if (!openFeed() && worker) worker.postMessage({ type: 'open', url: wsUrl(n) });
 						return;
 					}
-					if (worker) worker.postMessage({ type: 'setStream', stream: n });
+					// The whole URL, not `setStream`: the worker switches by
+					// rewriting `stream=N` in the URL it holds, which cannot move
+					// a socket to another camera now that the camera is its own
+					// parameter (preview-signal.js). `open` with the next URL is
+					// the same switch done by the one who knows the spelling.
+					if (worker) worker.postMessage({ type: 'open', url: wsUrl(n) });
 				},
 				requestIdr: function () { if (worker) worker.postMessage({ type: 'idr' }); },
 				setAudio: function () {},

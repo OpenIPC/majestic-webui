@@ -230,6 +230,42 @@ group('naming');
 		S.label(SENSOR, pair).ordinal === 1 && S.label(second, pair).ordinal === 2);
 }
 
+group('two sensors with no combined picture (Hi3519DV500)');
+{
+	// Copied from the camera: camera 0 is sensor 0, camera 1 is sensor 0
+	// again (its stream is camera 0's id 0, not an encode of its own), and
+	// camera 2 is the second sensor on id 6.
+	const main = (id) => ({ id: id, subtype: 'main', codec: 'h265', fps: 60,
+		width: 1920, height: 1080, flowing: true, configured: true, present: true, rtsp: true });
+	const dv500 = [
+		{ camera: 0, kind: 'sensor', streams: [main(0)] },
+		{ camera: 1, kind: 'sensor', streams: [main(0)] },
+		{ camera: 2, kind: 'sensor', streams: [main(6)] },
+	];
+	const w = S.watchableSources(dv500);
+	check('the repeat of camera 0 is not offered',
+		w.map(x => x.camera).join(',') === '0,2', w.map(x => x.camera).join(','));
+	check('so two sensors are Sensor 1 and Sensor 2',
+		S.label(dv500[0], dv500).ordinal === 1 && S.label(dv500[2], dv500).ordinal === 2);
+	check('a remembered camera 1 lands on camera 0, the same picture',
+		S.resolve(dv500, { camera: 1, subtype: 0 }).source.camera === 0);
+	check('the second sensor resolves to its own stream',
+		S.resolve(dv500, { camera: 2, subtype: 0 }).stream.id === 6);
+
+	// A board whose camera 0 is a real combined picture: every camera has
+	// ids of its own, so nothing is dropped.
+	const splice = [
+		{ camera: 0, kind: 'sensor', streams: [main(0)] },
+		{ camera: 1, kind: 'sensor', streams: [main(3)] },
+		{ camera: 2, kind: 'sensor', streams: [main(6)] },
+	];
+	check('a combined picture keeps all three cameras',
+		S.watchableSources(splice).length === 3);
+	// Not a repeat when the owner of the ids is not in the list.
+	check('ids owned by an absent camera are not a repeat',
+		S.watchableSources([dv500[1], dv500[2]]).length === 2);
+}
+
 group('remembering a choice');
 {
 	check('a choice is camera and subtype, not arithmetic over both',

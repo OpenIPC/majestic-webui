@@ -40,6 +40,20 @@ group('this page\'s own camera');
 	ok(S.endpoint({ origin: '', session: '' }).query === '', 'empty strings are absence');
 }
 
+group('a camera other than 0 is named, not folded into the stream');
+{
+	const S = load();
+	// majestic takes ?camera=N&stream=K with K 0..2 and refuses a stream id
+	// above that: camera 2's main stream asked as stream=6 played nothing.
+	ok(S.streamQuery(0) === 'stream=0', 'camera 0 keeps the bare stream');
+	ok(S.streamQuery(1) === 'stream=1', 'camera 0 sub');
+	ok(S.streamQuery(6) === 'stream=0&camera=2', 'camera 2 main');
+	ok(S.streamQuery(4) === 'stream=1&camera=1', 'camera 1 sub');
+	ok(S.url(6) === 'ws://cam.local/ws/webrtc?stream=0&camera=2', 'the signalling URL for camera 2');
+	ok(S.url(6, { origin: 'http://192.0.2.7:80', session: 's' }) ===
+		'ws://192.0.2.7:80/ws/webrtc?stream=0&camera=2&session=s', 'and with a brokered session');
+}
+
 group('a secure page stays secure');
 {
 	const S = load({ protocol: 'https:', host: 'cam.example:8443' });

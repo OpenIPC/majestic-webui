@@ -769,7 +769,11 @@ window.MajesticVideo = (function () {
 				const ep = window.MajesticSignal && window.MajesticSignal.endpoint
 					? window.MajesticSignal.endpoint(opts)
 					: { base: proto + '://' + location.host, query: '' };
-				let url = ep.base + '/ws/video?stream=' + stream;
+				// majestic's spelling of the stream id (preview-signal.js)
+				const sq = window.MajesticSignal && window.MajesticSignal.streamQuery
+					? window.MajesticSignal.streamQuery(stream)
+					: 'stream=' + (stream % 3) + (stream >= 3 ? '&camera=' + Math.floor(stream / 3) : '');
+				let url = ep.base + '/ws/video?' + sq;
 				if (wantAudio && audioPrefs) url += '&audio=' + audioPrefs;
 				url += ep.query;
 				sock = new WebSocket(url);
