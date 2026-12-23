@@ -11364,6 +11364,21 @@ body > main > .container > form > .mj-foot {
 .cmp-field {
 	font-size: 0.75rem;
 }
+.cmp-around {
+	flex-basis: 100%;
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+	font-size: 0.85rem;
+}
+#cmp-found {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.cmp-cam[aria-pressed="true"] {
+	outline: 2px solid var(--bs-primary);
+}
 .cmp-say {
 	margin: 0;
 	padding: 0.25rem 0.75rem 0.5rem;

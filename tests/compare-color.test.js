@@ -88,4 +88,34 @@ group('what could not be read is not read');
 	check('marks in one line are refused', C.patchQuads([0, 1, 2, 3].map((v) => ({ x: v, y: v }))) === null);
 }
 
+group('a chart is told from anything else on a lattice');
+{
+	const is = (f) => C.isChart(read(paint(TILTED, f), TILTED));
+	check('the chart is one', is((i) => C.PATCHES[i].rgb));
+	check('under a strongly blue light too', is((i) => C.PATCHES[i].rgb.map((v, k) => v * [0.7, 0.85, 1][k])));
+	// White to black as a lab camera showed them under a lamp (its own white
+	// balance far off): the black has none of the tint the greys have.
+	const lamp = [[124, 153, 214], [109, 141, 211], [92, 128, 201], [82, 109, 164], [27, 59, 121], [0, 0, 10]];
+	check('and with a black that has no tint', is((i) => (i < 18 ? C.PATCHES[i].rgb : lamp[i - 18])));
+	check('one grid of one colour is not', !is(() => [120, 120, 120]));
+	check('nor the chart read the other way up', !is((i) => C.PATCHES[23 - i].rgb));
+	check('nor a row that darkens in colour', !is((i) => (i === 20 ? [200, 60, 60] : C.PATCHES[i].rgb)));
+}
+
+const Chart = require('../www/a/compare-chart.js');
+group('what the finder is given, and what it gives back');
+{
+	const img = { data: new Uint8ClampedArray(4 * 2 * 4).fill(255) };
+	img.data.fill(0, 4, 7); // the second pixel is black
+	const b = Chart.dng(img.data, 4, 2), v = new DataView(b.buffer);
+	const tag = (t) => { for (let i = 0, o = 10; i < v.getUint16(8, true); i++, o += 12) if (v.getUint16(o, true) === t) return v.getUint32(o + 8, true); };
+	check('the frame is where the file says', tag(273) + tag(279) === b.length && tag(279) === 16 && tag(256) === 4 && tag(257) === 2);
+	check('white is white and black is black', v.getUint16(tag(273), true) === 65025 && v.getUint16(tag(273) + 2, true) === 0);
+
+	// The outside corners of a flat chart 600 x 400 at (100, 50).
+	const m = Chart.marks([[100, 50], [700, 50], [700, 450], [100, 450]], 1000, 500, C.square);
+	const at = [[150, 100], [650, 100], [650, 400], [150, 400]];
+	check('outside corners become patch centres', m.every((p, i) => near(p.x * 1000, at[i][0], 1e-6) && near(p.y * 500, at[i][1], 1e-6)), JSON.stringify(m));
+}
+
 done();

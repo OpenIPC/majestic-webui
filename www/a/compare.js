@@ -15,7 +15,7 @@
 // `$` and `apiFetch` are globals from main.js.
 (function () {
 	'use strict';
-	const Color = window.CompareColor, Sources = window.MajesticSources;
+	const Color = window.CompareColor, Chart = window.CompareChart, Sources = window.MajesticSources;
 	const stage = $('#cmp-stage'), divider = $('#cmp-divider');
 	if (!stage) return;
 
@@ -43,7 +43,10 @@
 	}
 	const prefs = load(localStorage, 'mj-compare');
 	const remember = () => save(localStorage, 'mj-compare', prefs);
-	prefs.marks = prefs.marks || {};
+	// Only marks somebody dragged are kept. Found ones are found again.
+	prefs.hand = prefs.hand || {};
+	delete prefs.marks;
+	const found = {};
 
 	// What a refusal says, or that nothing could be asked at all.
 	function ask(method, url, body) {
@@ -283,8 +286,8 @@
 		: peer.host + ':' + lensNow());
 	const marksOf = (side) => {
 		const k = markKey(side);
-		return prefs.marks[k] || (prefs.marks[k] =
-			[{ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.3 }, { x: 0.7, y: 0.7 }, { x: 0.3, y: 0.7 }]);
+		return prefs.hand[k] || found[k] ||
+			[{ x: 0.3, y: 0.3 }, { x: 0.7, y: 0.3 }, { x: 0.7, y: 0.7 }, { x: 0.3, y: 0.7 }];
 	};
 
 	const SVG = 'http://www.w3.org/2000/svg';
@@ -302,7 +305,9 @@
 				m.textContent = i + 1;
 				m.setAttribute('aria-label', 'Chart corner ' + (i + 1));
 				const by = (dx, dy) => {
-					const k = box(side), p = marksOf(side)[i];
+					const k = box(side), key = markKey(side);
+					if (!prefs.hand[key]) prefs.hand[key] = marksOf(side).map((q) => ({ x: q.x, y: q.y }));
+					const p = prefs.hand[key][i];
 					p.x = Math.max(0, Math.min(1, p.x + dx / k.w));
 					p.y = Math.max(0, Math.min(1, p.y + dy / k.h));
 					remember();
@@ -327,13 +332,15 @@
 		});
 	}
 
-	// The part of the picture the chart is in, as pixels. Null when there is
-	// no picture yet, which is not the same as a black one.
+	// The part of the picture the quads are in, or all of it for none, as
+	// pixels. Null when there is no picture yet, which is not the same as a
+	// black one.
 	const scratch = document.createElement('canvas');
 	function grab(side, quads) {
 		const el = side.el(), f = side.frame;
 		if (!el || !f || (el.tagName === 'VIDEO' ? el.readyState < 2 : !el.__mjPainted)) return null;
-		const xs = quads.flat().map((p) => p.x * f.w), ys = quads.flat().map((p) => p.y * f.h);
+		const all = quads ? quads.flat() : [{ x: 0, y: 0 }, { x: 1, y: 1 }];
+		const xs = all.map((p) => p.x * f.w), ys = all.map((p) => p.y * f.h);
 		const x0 = Math.max(0, Math.floor(Math.min.apply(null, xs)));
 		const y0 = Math.max(0, Math.floor(Math.min.apply(null, ys)));
 		const w = Math.min(f.w, Math.ceil(Math.max.apply(null, xs))) - x0;
@@ -362,6 +369,77 @@
 			})();
 		});
 	}
+
+	// ---- finding the chart ---------------------------------------------------
+
+	const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+	const hint = (text) => { $('#cmp-hint').textContent = text; };
+
+	// The chart in the picture as it is now: its marks, null for none, or
+	// undefined with no picture to look in.
+	async function look(side) {
+		const g = grab(side, null);
+		if (!g) return undefined;
+		const marks = await Chart.find(g.img), quads = marks && Color.patchQuads(marks);
+		return quads && Color.isChart(Color.report(
+			Color.accumulate(null, g.img, 0, 0, g.w, g.h, quads))) ? marks : null;
+	}
+	// A patch is some four hundredths of the picture across, and what is read
+	// is the middle of it; an unmoved chart is found again far closer.
+	const MOVED = 0.006;
+	const apart = (a, b) => Math.max.apply(null, a.map((p, i) => Math.hypot(p.x - b[i].x, p.y - b[i].y)));
+
+	// Resolves to what happened on one side: 'found', 'hand' when somebody has
+	// marked it, 'none' when the picture has no chart to see, 'dark' when there
+	// is no picture, 'failed' when the finder could not run. Asked of a few
+	// frames, since one can be a keyframe's worst moment.
+	async function locate(side) {
+		const key = markKey(side);
+		if (prefs.hand[key]) return 'hand';
+		let looked = 0;
+		for (let i = 0; i < 40 && looked < 3; i++) {
+			if (!peer || markKey(side) !== key) return 'dark';
+			let marks;
+			try { marks = await look(side); } catch (e) { return 'failed'; }
+			if (marks === undefined) { await pause(250); continue; }
+			looked++;
+			if (marks) {
+				if (markKey(side) !== key) return 'dark';
+				found[key] = marks;
+				layout();
+				return 'found';
+			}
+			await pause(300);
+		}
+		return looked ? 'none' : 'dark';
+	}
+
+	let looking = 0, busy = false, measured = false;
+	function findCharts() {
+		const mine = ++looking;
+		hint('Looking for the chart in both pictures…');
+		$('#cmp-measure').disabled = true;
+		$('#cmp-result').textContent = '';
+		measured = false;
+		busy = true;
+		return Promise.all(sides.map(locate)).then((r) => {
+			if (mine !== looking || !marking()) return;
+			$('#cmp-measure').disabled = busy = false;
+			const bad = r.map((x, i) => (x === 'found' || x === 'hand' ? '' : ['this camera', 'the other camera'][i])).filter(Boolean);
+			if (!bad.length) { measure(); return; }
+			hint(r.includes('failed')
+				? 'The chart finder could not be fetched, which needs the internet. ' + BY_HAND
+				: r.includes('dark') ? 'There is no picture from ' + bad.join(' or ') + ' to look for a chart in.'
+				: 'No chart found in the picture from ' + bad.join(' or ') + '. ' + BY_HAND);
+		});
+	}
+	const BY_HAND = 'Mark it by hand: drag 1 to dark skin, 2 to bluish green, 3 to black and 4 to white, then measure.';
+	$('#cmp-find').addEventListener('click', () => {
+		sides.forEach((s) => { delete prefs.hand[markKey(s)]; delete found[markKey(s)]; });
+		remember();
+		layout();
+		findCharts();
+	});
 
 	const num = (v) => (v === null || v === undefined ? '–' : v.toFixed(1));
 	function cell(row, text, cls) {
@@ -432,21 +510,57 @@
 		out.appendChild(foot);
 	}
 
-	$('#cmp-measure').addEventListener('click', (e) => {
-		const b = e.currentTarget;
-		b.disabled = true;
-		$('#cmp-hint').textContent = 'Reading both pictures…';
-		// One after the other: they share a canvas, and the camera its link.
-		read(ours).then((x) => read(theirs).then((y) => {
-			if (x && y) {
+	// Where a found chart is now, with its marks put there. True when that is
+	// somewhere else than it was. Marks made by hand stay where they were put.
+	async function follow(side) {
+		const key = markKey(side), was = found[key];
+		if (prefs.hand[key] || !was) return false;
+		const now = await look(side).catch(() => null);
+		if (!peer || markKey(side) !== key || !now || prefs.hand[key]) return false;
+		found[key] = now;
+		layout();
+		return apart(was, now) > MOVED;
+	}
+
+	// A chart that moved while it was read fills the table with numbers like
+	// any other, so where it is afterwards decides whether they count.
+	async function measure() {
+		const mine = looking, live = () => mine === looking && peer && marking();
+		$('#cmp-measure').disabled = busy = true;
+		hint('Reading both pictures…');
+		try {
+			for (let i = 0; i < 4; i++) {
+				// One after the other: they share a canvas, and the camera its link.
+				const x = await read(ours), y = live() && await read(theirs);
+				if (!live()) return;
+				if (!x || !y) {
+					hint('Not measured: ' + (x ? 'the other camera' : 'this camera') +
+						' has no picture yet, or its chart is too small to read.');
+					return;
+				}
+				const moved = [await follow(ours), await follow(theirs)];
+				if (!live()) return;
+				if (moved.includes(true)) { hint('The chart moved. Reading again…'); continue; }
 				show(x, y);
-				$('#cmp-hint').textContent = 'Measured. Drag the marks and measure again to see how much the figures move.';
-			} else {
-				$('#cmp-hint').textContent = 'Not measured: ' + (x ? 'the other camera' : 'this camera') +
-					' has no picture yet, or its chart is too small to read.';
+				measured = true;
+				hint('Measured. If a square is off its patch, drag the numbered marks and measure again.');
+				return;
 			}
-		})).finally(() => { b.disabled = false; });
-	});
+			hint('Not measured: the chart, or a camera, keeps moving. Measure again when it is still.');
+		} finally {
+			if (mine === looking) $('#cmp-measure').disabled = busy = false;
+		}
+	}
+	setInterval(async () => {
+		if (busy || !peer || !marking() || document.hidden) return;
+		const mine = looking;
+		busy = true;
+		const moved = [await follow(ours), await follow(theirs)];
+		if (mine !== looking) return;
+		busy = false;
+		if (moved.includes(true) && measured) hint('The chart or a camera has moved since this was measured. Measure again.');
+	}, 2000);
+	$('#cmp-measure').addEventListener('click', findCharts);
 
 	// ---- the controls --------------------------------------------------------
 
@@ -470,6 +584,8 @@
 			save(sessionStorage, 'mj-compare-peer', peer);
 			$('#cmp-result').textContent = '';
 			say('The other camera now shows lens ' + (lens + 1) + ' to everyone watching that stream.');
+			// The answer comes before the picture has turned.
+			if (marking() && stream === which()) { looking++; setTimeout(() => { if (peer && marking()) findCharts(); }, 2500); }
 		}).catch((e) => say(e.message)).finally(() => { if (peer) { lenses(); layout(); } });
 	}
 	$('#cmp-lens').addEventListener('change', (e) => setLens(which(), +e.target.value));
@@ -480,8 +596,8 @@
 			.then(() => { if (peer && $('#cmp-restore').hidden) say('The other camera is back on the lens it was showing.'); });
 	});
 
-	$('#cmp-view').addEventListener('change', (e) => { prefs.view = e.target.value; remember(); ours.play(); });
-	$('#cmp-stream').addEventListener('change', () => { lenses(); sides.forEach((s) => s.play()); });
+	$('#cmp-view').addEventListener('change', (e) => { prefs.view = e.target.value; remember(); ours.play(); if (marking()) findCharts(); });
+	$('#cmp-stream').addEventListener('change', () => { lenses(); sides.forEach((s) => s.play()); if (marking()) findCharts(); });
 	$('#cmp-layout').addEventListener('change', (e) => { prefs.layout = e.target.value; remember(); layout(); });
 	$('#cmp-fit').addEventListener('click', () => { view = { z: 1, x: 0.5, y: 0.5 }; layout(); });
 	$('#cmp-chart').addEventListener('click', (e) => {
@@ -490,6 +606,7 @@
 		$('#cmp-report').hidden = !on;
 		$('#cmp-layout').disabled = on;
 		layout();
+		if (on) findCharts(); else { looking++; busy = false; }
 	});
 
 	function begin(p) {
@@ -503,10 +620,10 @@
 				const m = Sources.streams(v)[0];
 				s.add(new Option('Camera ' + v.camera + (m.width ? ' (' + m.width + '×' + m.height + ')' : ''), v.camera));
 			});
-			// One lens of theirs is like one lens of ours, not like the
+			// One lens of theirs is like the same lens of ours, not like the
 			// combined picture a two-lens camera shows first.
 			const want = views.find((v) => String(v.camera) === prefs.view) ||
-				(peer.lenses > 1 && views.find((v) => v.camera === 1)) || views[0];
+				(peer.lenses > 1 && views.find((v) => v.camera === (lensNow() || 0) + 1)) || views[0];
 			if (want) s.value = want.camera;
 			if (prefs.layout) $('#cmp-layout').value = prefs.layout;
 			$('#cmp-form').hidden = true;
@@ -523,7 +640,9 @@
 		const host = $('#cmp-host').value.trim(), user = $('#cmp-user').value.trim();
 		$('#cmp-go').disabled = true;
 		say('Connecting…');
-		ask('POST', '/api/v1/netip/peer', { host: host, user: user, hash: window.NetipHash.hash($('#cmp-pass').value) })
+		const to = { host: host, user: user, hash: window.NetipHash.hash($('#cmp-pass').value) };
+		if (port && port.host === host) to.port = port.port;
+		ask('POST', '/api/v1/netip/peer', to)
 			.then((p) => {
 				$('#cmp-pass').value = '';
 				prefs.host = host;
@@ -543,8 +662,48 @@
 		$('#cmp-tools').hidden = stage.hidden = true;
 		$('#cmp-result').textContent = '';
 		say('');
+		if (!$('#cmp-found').firstElementChild) search();
 		ask('DELETE', '/api/v1/netip/peer?id=' + encodeURIComponent(id)).catch(() => {});
 	});
+
+	// ---- the cameras on this network -----------------------------------------
+
+	// Filled in, never connected to: signing in is a try at a password, and a
+	// camera locks itself after a few wrong ones.
+	function search() {
+		const list = $('#cmp-found'), again = $('#cmp-search');
+		again.disabled = true;
+		list.textContent = 'Looking for cameras on this network…';
+		return ask('GET', '/api/v1/netip/cameras').then((r) => {
+			const num32 = (h) => h.split('.').reduce((a, b) => a * 256 + +b, 0);
+			const cams = r.cameras.sort((a, b) => num32(a.host) - num32(b.host));
+			list.textContent = cams.length ? '' : 'No other camera answered. Type its address if you know it.';
+			cams.forEach((c) => {
+				const b = document.createElement('button');
+				b.type = 'button';
+				b.className = 'btn btn-sm btn-secondary cmp-cam';
+				b.textContent = c.host + (c.name ? ' · ' + c.name : '');
+				b.title = c.firmware ? 'Firmware ' + c.firmware : '';
+				b.addEventListener('click', () => { pick(c); $('#cmp-pass').focus(); });
+				list.appendChild(b);
+			});
+			if (cams.length && !$('#cmp-host').value) pick(cams[0]);
+			else pressed();
+		}).catch((e) => { list.textContent = e.message; }).finally(() => { again.disabled = false; });
+	}
+	let port;
+	function pick(c) {
+		$('#cmp-host').value = c.host;
+		port = { host: c.host, port: c.port };
+		pressed();
+	}
+	function pressed() {
+		const host = $('#cmp-host').value.trim();
+		document.querySelectorAll('.cmp-cam').forEach((b) =>
+			b.setAttribute('aria-pressed', String(b.textContent.split(' ')[0] === host)));
+	}
+	$('#cmp-host').addEventListener('input', pressed);
+	$('#cmp-search').addEventListener('click', search);
 
 	if (prefs.host) $('#cmp-host').value = prefs.host;
 	if (prefs.user) $('#cmp-user').value = prefs.user;
@@ -553,4 +712,5 @@
 	// stream itself is what finds out.
 	const kept = load(sessionStorage, 'mj-compare-peer');
 	if (kept.id && kept.found) begin(kept);
+	else search();
 })();

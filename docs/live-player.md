@@ -121,7 +121,8 @@ does **not** share that markup — its live tab is built client-side by
   picture is another camera's, read over NETIP by majestic. **Both of its
   pictures use the socket and never WebRTC**, and when one needs the software
   decoder both take it: a difference on screen has to be the cameras' and not
-  two decoders'.
+  two decoders'. Its color chart is found by raw-editor's detector, from the
+  release `raw-loader.js` pins, so bumping that pin changes this page as well.
 
 ## The Live page
 

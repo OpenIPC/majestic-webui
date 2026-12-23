@@ -192,10 +192,25 @@
 		};
 	}
 
+	// Whether what was read can be the chart at all. The finder goes by shape,
+	// and a lattice of anything else -- window panes, a keypad -- has shape.
+	// The bottom row runs from white to black whatever the light, so it must
+	// darken at every step; and no grey may be a strong colour next to the
+	// rest of them, however far off white the light is. Black is left out of
+	// that: with no light on it there is no tint to share.
+	function isChart(r) {
+		const g = r.patches.slice(NEUTRAL);
+		if (!g.every(Boolean)) return false;
+		for (let i = 1; i < g.length; i++) if (!(g[i].lab[0] < g[i - 1].lab[0])) return false;
+		const lit = g.slice(0, 5), mid = [1, 2].map((k) => mean(lit.map((p) => p.lab[k])));
+		return g[0].lab[0] - g[5].lab[0] > 25 &&
+			lit.every((p) => Math.hypot(p.lab[1] - mid[0], p.lab[2] - mid[1]) < 25);
+	}
+
 	const api = {
 		PATCHES: PATCHES, COLS: COLS, ROWS: ROWS, NEUTRAL: NEUTRAL,
 		toLinear: toLinear, labOf: labOf, deltaE: deltaE, square: square,
-		patchQuads: patchQuads, accumulate: accumulate, report: report,
+		patchQuads: patchQuads, accumulate: accumulate, report: report, isChart: isChart,
 	};
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.CompareColor = api;

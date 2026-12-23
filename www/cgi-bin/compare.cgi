@@ -21,6 +21,10 @@ hide_title=1; full_bleed=1
 		<label class="cmp-field">Password
 			<input class="form-control form-control-sm" id="cmp-pass" type="password" placeholder="blank on many"></label>
 		<button class="btn btn-sm btn-primary" id="cmp-go">Connect</button>
+		<div class="cmp-around">
+			<button type="button" class="btn btn-sm btn-secondary" id="cmp-search">Search again</button>
+			<div id="cmp-found" role="status"></div>
+		</div>
 	</form>
 	<div class="cmp-bar" id="cmp-tools" hidden>
 		<label class="cmp-field">This camera
@@ -49,7 +53,8 @@ hide_title=1; full_bleed=1
 	<div class="cmp-report" id="cmp-report" hidden>
 		<div class="cmp-bar">
 			<button type="button" class="btn btn-sm btn-primary" id="cmp-measure">Measure</button>
-			<span id="cmp-hint">On each picture drag 1 to dark skin, 2 to bluish green, 3 to black and 4 to white.</span>
+			<button type="button" class="btn btn-sm btn-secondary" id="cmp-find">Find the chart again</button>
+			<span id="cmp-hint" role="status"></span>
 		</div>
 		<div id="cmp-result"></div>
 	</div>
@@ -62,7 +67,9 @@ hide_title=1; full_bleed=1
 <script src="/a/preview-transport.js"></script>
 <script src="/a/preview-chain.js"></script>
 <script src="/a/netip-hash.js"></script>
+<script src="/a/raw-loader.js"></script>
 <script src="/a/compare-color.js"></script>
+<script src="/a/compare-chart.js"></script>
 <script src="/a/compare.js"></script>
 
 <%in p/footer.cgi %>
