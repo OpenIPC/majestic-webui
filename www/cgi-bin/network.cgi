@@ -72,6 +72,22 @@ network_wlan_password_env=$network_wlan_password
 # entries differ only in which pad they raise before the modprobe, and another
 # board's pad is another board's wiring. Ids naming no SoC are kept.
 #
+# One more cut is a decision the image itself has recorded, not a guess from
+# its tree: it may name its own adapters outright, one id per line in
+# /etc/wireless/adapters. The arm scripts ship to every image alike, so a
+# board whose radio is held powered off until its pad is raised still sees
+# the same driver's generic arm, the one that loads the module and leaves the
+# rail down -- an option that can only promise a dongle that never appears.
+# The file narrows and cannot invent: an id the modules or the SoC would
+# refuse stays refused whatever it names.
+#
+# The scan returns only what is offered, and never asks what this camera is
+# already set to. An adapter wlandev names that no cut here would admit is
+# not hidden: the renderer lists it apart, marked as set on this camera but
+# not offered by this firmware, and the save accepts it back -- so the value
+# the camera already carries stays visible and manageable instead of reading
+# as no adapter at all.
+#
 # NOTHING IS ADDED TO THE IMAGE BY THIS. The scripts are the firmware's own and
 # ship on every camera already; this reads them.
 #
@@ -80,15 +96,40 @@ network_wlan_password_env=$network_wlan_password
 # id and re-scanned for each caller -- some 800 processes, which took a
 # 1 GHz camera 2.9 s to render this page against 0.2 s for its neighbours.
 # Everything per-candidate is a `case` on strings now, and the whole page costs
-# one find and three awks.
+# one find and four awks.
 adapter_cache=""
 adapter_scan() {
 	[ -n "$adapter_cache" ] && return
 	local cache_file="/tmp/webui/adapters.cache"
-	local ref stale="" scan_dirs="" newer=""
+	local ref stale="" scan_dirs="" newer="" cached=""
+	# The image's own declaration of the adapters it supports, if it makes
+	# one: /etc/wireless/adapters, one id per line. Read BEFORE anything
+	# judges anything, because two things below compare against the same
+	# answer: the cache says which declaration the list it holds was
+	# judged with, and a fresh scan narrows by the declaration there is
+	# now. Every line is trimmed, so an indented comment is a comment and
+	# a line of blanks is nothing; blank and # lines are dropped and the
+	# rest squeezed to single spaces, so the match below is one case on a
+	# wrapped word. Empty is no declaration at all -- the same answer a
+	# missing file is: a file holding only blanks and comments has not
+	# decided anything.
+	local d="" allowed=""
+	[ -r /etc/wireless/adapters ] && d=$(awk '
+		{ gsub(/[ \t\r]+/, " "); sub(/^ /, ""); sub(/ $/, "") }
+		$0 == "" || /^#/ { next }
+		{ ids = ids $0 " " }
+		END { sub(/ $/, "", ids); printf "%s", ids }
+		' /etc/wireless/adapters 2>/dev/null)
+	[ -n "$d" ] && allowed=" $d "
 	if [ -f "$cache_file" ] && [ ! -L "$cache_file" ]; then
+		# The page and the OS release, the files this list reads beside the
+		# tree. The declaration is deliberately not in this loop: the cache
+		# carries the answer it was judged with, and the comparison below
+		# catches that answer changing -- created, edited or deleted --
+		# which a newer-than test cannot, a deleted file leaving nothing
+		# to be newer.
 		for ref in /etc/os-release /var/www/cgi-bin/network.cgi; do
-			[ -e "$ref" ] && [ "$ref" -nt "$cache_file" ] && { stale=1; break; }
+			[ "$ref" -nt "$cache_file" ] && { stale=1; break; }
 		done
 		if [ -z "$stale" ]; then
 			for ref in /lib/modules /etc/wireless; do
@@ -100,12 +141,19 @@ adapter_scan() {
 			fi
 		fi
 		if [ -z "$stale" ]; then
-			adapter_cache=$(cat "$cache_file" 2>/dev/null)
-			if [ -n "$adapter_cache" ]; then
-				adapter_cache="${adapter_cache}
-"
-				return
-			fi
+			cached=$(cat "$cache_file" 2>/dev/null)
+			# The last line records the declaration the list was judged
+			# with, exactly as the read above reports it now. A cache
+			# without the line predates it; any other answer means the
+			# declaration has changed since. Both re-scan.
+			case "$cached" in
+			*"#sig=$d")
+				cached="${cached%"#sig=$d"}"
+				if [ -n "$cached" ]; then
+					adapter_cache="$cached"
+					return
+				fi ;;
+			esac
 		fi
 	fi
 	local have_list scan_ok=1
@@ -138,6 +186,14 @@ adapter_scan() {
 		# shell loop below free of subshells.
 		while IFS="$TAB" read -r id pad tok ms; do
 			[ -n "$id" ] || continue
+			# The cut the image records, argued above. Nothing here is
+			# exempt for being what the camera is already set to: the
+			# renderer and the save keep that value visible and accepted
+			# on their own, and a scan that bent for it would list an
+			# unsupported adapter as offered and cache it as such.
+			if [ -n "$allowed" ]; then
+				case "$allowed" in *" $id "*) ;; *) continue ;; esac
+			fi
 			ok=1
 			driver=""
 			for m in $ms; do
@@ -167,7 +223,10 @@ EOF
 		local tmp_cache
 		tmp_cache=$(mktemp /tmp/webui/adapters.cache.XXXXXX 2>/dev/null)
 		if [ -n "$tmp_cache" ]; then
-			printf '%s' "$adapter_cache" > "$tmp_cache" 2>/dev/null &&
+			# The signature line travels with the list: the declaration
+			# answer this scan narrowed by, so a later read can tell the
+			# list it holds from what another declaration would produce.
+			printf '%s#sig=%s\n' "$adapter_cache" "$d" > "$tmp_cache" 2>/dev/null &&
 				mv -f "$tmp_cache" "$cache_file" 2>/dev/null || rm -f "$tmp_cache" 2>/dev/null
 		fi
 	fi
@@ -1474,7 +1533,11 @@ cell_dns=$(awk '$1 == "nameserver" { printf "%s%s", s, $2; s = ", " }' /etc/reso
 						printf "<option value=\"\"%s>None &mdash; wired Ethernet only</option>\n", \
 							(cur == "" ? " selected" : "")
 						if (cur != "" && !seen)
-							printf "<option value=\"%s\" selected>%s &mdash; set on this camera, no driver for it in this firmware</option>\n", e(cur), e(cur)
+							# Unseen two ways: the firmware has no driver
+							# for the id any more, or the recorded cuts left
+							# it out. Stated as the fact, not as a cause --
+							# the notice above a modem carries the cause.
+							printf "<option value=\"%s\" selected>%s &mdash; set on this camera, not offered by this firmware</option>\n", e(cur), e(cur)
 						for (i = 1; i <= dn; i++) {
 							printf "<optgroup label=\"Wi-Fi &mdash; driver %s\">\n", e(drv[i])
 							n = split(rows[i], line, "\n")
