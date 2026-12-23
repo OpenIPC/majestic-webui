@@ -48,6 +48,18 @@ window.MajesticSignal = (function () {
 		return 'stream=' + (id % 3) + (cam > 0 ? '&camera=' + cam : '');
 	}
 
+	// The socket the /ws/video wire format comes from. `ep.path` names another
+	// route speaking the same format -- a camera read over another protocol by
+	// the one under this page (docs/live-player.md) -- and `ep.query` what that
+	// route needs to be told, already encoded, or a function answering it.
+	// `extra` is the caller's own, the audio it can play.
+	function videoUrl(stream, ep, extra) {
+		const e = endpoint(ep);
+		const q = ep && ep.path ? (typeof ep.query === 'function' ? ep.query() : ep.query) : '';
+		return e.base + ((ep && ep.path) || '/ws/video') + '?' + streamQuery(stream) +
+			(extra || '') + e.query + (q ? '&' + q : '');
+	}
+
 	function url(stream, ep) {
 		const e = endpoint(ep);
 		return e.base + '/ws/webrtc?' + streamQuery(stream) + e.query;
@@ -161,6 +173,6 @@ window.MajesticSignal = (function () {
 		try { share.trace(what, detail); } catch (e) { /* the share page's, not ours */ }
 	}
 
-	return { open: open, url: url, streamQuery: streamQuery, endpoint: endpoint, parseCam: parseCam, sdpPort: sdpPort, iceOf: iceOf,
+	return { open: open, url: url, streamQuery: streamQuery, endpoint: endpoint, videoUrl: videoUrl, parseCam: parseCam, sdpPort: sdpPort, iceOf: iceOf,
 		shareTrace: shareTrace };
 })();

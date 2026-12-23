@@ -739,7 +739,7 @@ window.MajesticVideo = (function () {
 		// on this player.
 		function useChannel() {
 			const D = DC();
-			return !wantAudio && !dcBlocked && !!(D && D.eligible && D.eligible());
+			return !opts.path && !wantAudio && !dcBlocked && !!(D && D.eligible && D.eligible());
 		}
 
 		function open() {
@@ -766,17 +766,11 @@ window.MajesticVideo = (function () {
 				// The camera this player watches: this page's own, or the
 				// one `opts.origin` names with the session it brokered
 				// (preview-signal.js says how the two are spelt).
-				const ep = window.MajesticSignal && window.MajesticSignal.endpoint
-					? window.MajesticSignal.endpoint(opts)
-					: { base: proto + '://' + location.host, query: '' };
-				// majestic's spelling of the stream id (preview-signal.js)
-				const sq = window.MajesticSignal && window.MajesticSignal.streamQuery
-					? window.MajesticSignal.streamQuery(stream)
-					: 'stream=' + (stream % 3) + (stream >= 3 ? '&camera=' + Math.floor(stream / 3) : '');
-				let url = ep.base + '/ws/video?' + sq;
-				if (wantAudio && audioPrefs) url += '&audio=' + audioPrefs;
-				url += ep.query;
-				sock = new WebSocket(url);
+				const audio = wantAudio && audioPrefs ? '&audio=' + audioPrefs : '';
+				sock = new WebSocket(window.MajesticSignal && window.MajesticSignal.videoUrl
+					? window.MajesticSignal.videoUrl(stream, opts, audio)
+					: proto + '://' + location.host + '/ws/video?stream=' + (stream % 3) +
+						(stream >= 3 ? '&camera=' + Math.floor(stream / 3) : '') + audio);
 			}
 			// Each handler is bound to its own socket, so an error late in a
 			// session's life closes the session that raised it and not

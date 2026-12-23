@@ -79,6 +79,21 @@ group('another camera, with the session brokered for it');
 	ok(S.endpoint({ origin: 'http://192.0.2.7' }).query === '', 'an origin without a session: no query');
 }
 
+group('the video socket, and another route speaking its format');
+{
+	const S = load();
+	ok(S.videoUrl(0) === 'ws://cam.local/ws/video?stream=0', 'this camera, as before');
+	ok(S.videoUrl(6, {}, '&audio=opus') === 'ws://cam.local/ws/video?stream=0&camera=2&audio=opus', 'with a camera and audio');
+	ok(S.videoUrl(1, { origin: 'http://192.0.2.7', session: 's' }, '&audio=opus') ===
+		'ws://192.0.2.7/ws/video?stream=1&audio=opus&session=s', 'a peer camera with its session');
+	let id = 'one';
+	const ep = { path: '/ws/netip', query: () => 'peer=' + id };
+	ok(S.videoUrl(1, ep) === 'ws://cam.local/ws/netip?stream=1&peer=one', 'another route and what it needs');
+	id = 'two';
+	ok(S.videoUrl(1, ep).endsWith('&peer=two'), 'read again at every open');
+	ok(S.videoUrl(0, { query: 'x=1' }) === 'ws://cam.local/ws/video?stream=0', 'a query without a path is nobody\'s');
+}
+
 group('a value given as a function is read when asked');
 {
 	const S = load();
