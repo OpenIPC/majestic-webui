@@ -85,14 +85,14 @@ group('the URL names the camera, derived from the stream id');
 
 	const b = makeImg();
 	attach(b, { stream: 5 });
-	check('camera 1 carries ?channel=', /^\/mjpeg\?channel=1&t=/.test(b.src), b.src);
+	check('camera 1 carries ?camera=', /^\/mjpeg\?camera=1&t=/.test(b.src), b.src);
 
 	// A NAL stream id of the same camera names the same MJPEG stream: the
 	// subtype is not part of this URL at all.
 	const b2 = makeImg();
 	attach(b2, { stream: 3 });
 	check('and so does any other stream of that camera',
-		/^\/mjpeg\?channel=1&t=/.test(b2.src), b2.src);
+		/^\/mjpeg\?camera=1&t=/.test(b2.src), b2.src);
 
 	// Not about caching: assigning an identical src is a no-op in some engines,
 	// so a retry onto the same element would never reopen the connection.
@@ -180,7 +180,7 @@ group('switching stream');
 	el.fire('load');
 
 	t.p.setStream(5);
-	check('a different camera is a different URL', /channel=1/.test(el.src));
+	check('a different camera is a different URL', /camera=1/.test(el.src));
 
 	// The new camera has to earn its own promotion: the caller's swap is
 	// watching for 'playing', and inheriting the last camera's would put the

@@ -70,8 +70,9 @@ window.MajesticTalkRelay = (function () {
 	function socketUrl(stream) {
 		const S = window.MajesticSignal;
 		if (S && S.url) return S.url(stream);
+		const id = Math.max(0, stream | 0), cam = Math.floor(id / 3);
 		return (location.protocol === 'https:' ? 'wss' : 'ws') + '://' + location.host +
-			'/ws/webrtc?stream=' + (stream | 0);
+			'/ws/webrtc?stream=' + (id % 3) + (cam > 0 ? '&camera=' + cam : '');
 	}
 
 	// opts: stream, camera (the name the window shows), onMic(state, why),
