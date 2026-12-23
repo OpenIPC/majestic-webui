@@ -29,7 +29,7 @@
 		silent: 'The other camera stopped answering.',
 		closed: 'The other camera closed the connection.',
 		protocol: 'The other camera answered something this camera cannot read.',
-		lens: 'The other camera refused to change its lens.',
+		lens: 'The other camera did not confirm the change of lens, so look at which one it shows.',
 		'signed-out': 'This camera no longer holds the sign-in. Connect again.',
 		busy: 'This camera is already connected to as many others as it can be.',
 	};
