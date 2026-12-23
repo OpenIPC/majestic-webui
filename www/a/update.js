@@ -5,8 +5,9 @@
 // port 80, so the page reads it from there (see pollBack). Once the camera has
 // really restarted the page checks the version it came back on — sysupgrade
 // reboots on failure too, so coming back is not by itself evidence of anything.
-// A local .tgz is first POSTed to /upload, then flashed via sysupgrade
-// --archive. Vanilla JS; `$` is the querySelector helper from main.js.
+// A local .tgz is POSTed to /upload and then flashed via sysupgrade --archive,
+// or sent in pieces as sysupgrade takes them where /tmp cannot hold it (see
+// upload). Vanilla JS; `$` is the querySelector helper from main.js.
 (function () {
 	const out = $('#fw-output');
 	const dec = new TextDecoder('utf-8');
@@ -724,7 +725,9 @@
 	// to one sends nothing. onError, if given, replaces the default pre-open
 	// failure handling — the attach flow needs its own, because a failed open
 	// there does not mean "could not start" and must not drop the safety warning.
-	function connectUpgrade(onOpen, onError) {
+	// onAnswer, if given, is offered the first frame's text: that is the camera's
+	// reply to what onOpen asked (see upload). False hands it on to the log.
+	function connectUpgrade(onOpen, onError, onAnswer) {
 		const proto = location.protocol === 'https:' ? 'wss' : 'ws';
 		const ws = new WebSocket(proto + '://' + location.host + '/ws/upgrade');
 		ws.binaryType = 'arraybuffer';
@@ -743,6 +746,12 @@
 		// updater exits without rebooting. None of them reached a browser until
 		// #477 — the pane simply stopped after the updater's last line.
 		ws.onmessage = e => {
+			if (onAnswer) {
+				const said = typeof e.data === 'string' ? e.data : new TextDecoder().decode(new Uint8Array(e.data));
+				const ask = onAnswer;
+				onAnswer = null;
+				if (ask(ws, said)) return;
+			}
 			if (typeof e.data !== 'string') {
 				append(dec.decode(new Uint8Array(e.data), { stream: true }));
 				return;
@@ -760,6 +769,12 @@
 		// server-side concern: majestic pings /ws/upgrade while the child is idle.)
 		ws.onclose = () => {
 			if (!opened) return;   // handshake failed → onerror reports it
+			// Closed on a question it never answered: nothing was started, so there
+			// is no reboot to watch for.
+			if (onAnswer) {
+				stopWaiting('danger', 'The camera closed the connection before taking the file. Nothing was written to flash.');
+				return;
+			}
 			// The same boundary as the text branch above, at the other end of the
 			// stream. A frame carries however much of the log a read returned, so the
 			// last one need not end on a character; what the decoder is still holding
@@ -798,15 +813,23 @@
 		};
 	}
 
-	function startUpgrade(source, force) {
+	// Everything between the button and the socket. Null, having said why, when
+	// there is nothing selected to write.
+	function beginRun(source, force) {
 		const p = params(source, force);
-		if (!p.kernel && !p.rootfs) { status('danger', 'Select kernel and/or rootfs.'); return; }
+		if (!p.kernel && !p.rootfs) { status('danger', 'Select kernel and/or rootfs.'); return null; }
 		showProgress(p);
 		resetRunState();
 		forced = p.force;
 		reattached = false;
 		wantKernel = !!p.kernel;
 		wantRootfs = !!p.rootfs;
+		return p;
+	}
+
+	function startUpgrade(source, force) {
+		const p = beginRun(source, force);
+		if (!p) return;
 		status('warning', 'Preparing — freeing memory…');
 		connectUpgrade(ws => {
 			ws.send(JSON.stringify(p));
@@ -1499,19 +1522,83 @@
 		}
 	});
 
+	// A file from this computer. The camera is asked first how it wants it: where
+	// /tmp has room for the package and for what it unpacks to, it is stored and
+	// then installed, as it always was. Where it has not, the camera installs it
+	// as it arrives and never holds the whole of it (OpenIPC/firmware#3135). A
+	// majestic that knows nothing of the question calls it invalid parameters,
+	// and gets the file the only way it takes one.
 	async function upload() {
 		const f = $('#fw-file').files[0];
 		if (!f) { status('danger', 'Choose a firmware .tgz first.'); return; }
-		showProgress(params('/tmp/firmware.tgz', false));
+		// Before anything is waited for: it takes the button away.
+		const p = beginRun('upload');
+		if (!p) return;
+		status('warning', 'Preparing…');
+		// The last four bytes of a gzip file are its unpacked size, which is what
+		// the camera has to find room for.
+		let isize = 0;
+		try { isize = new DataView(await f.slice(-4).arrayBuffer()).getUint32(0, true); } catch (e) {}
+		connectUpgrade(ws => ws.send(JSON.stringify(Object.assign({ size: f.size, isize }, p))), null, (ws, said) => {
+			let how = null;
+			try { how = JSON.parse(said); } catch (e) {}
+			if (how && how.upload === 'stream' && how.piece > 0) {
+				sendPieces(f, how.piece, ws);
+				return true;
+			}
+			const old = /invalid upgrade parameters/.test(said);
+			if (!old && !(how && how.upload === 'store')) return false;
+			// This socket's part is over, and the camera takes one at a time: the
+			// upload starts once it is closed.
+			ws.onmessage = null;
+			ws.onclose = () => storeAndInstall(f);
+			ws.close();
+			return true;
+		});
+	}
+
+	async function storeAndInstall(f) {
 		status('warning', 'Uploading firmware…');
 		try {
 			const r = await rawFetch('/upload', { method: 'POST', headers: { 'File-Location': '/tmp/firmware.tgz' }, body: f });
-			if (!r.ok) { status('danger', 'Upload failed (' + r.status + ').'); resumeHeartbeat(); return; }
+			if (!r.ok) { stopWaiting('danger', 'Upload failed (' + r.status + ').'); return; }
 			append('Uploaded ' + f.name + ' (' + f.size + ' bytes)\n');
 			startUpgrade('/tmp/firmware.tgz');
 		} catch (err) {
-			status('danger', 'Upload error: ' + err);
-			resumeHeartbeat();
+			stopWaiting('danger', 'Upload error: ' + err);
 		}
+	}
+
+	// One piece at a time, each answered once the camera has passed it on, so the
+	// next waits for the one before. 410 means the camera has stopped taking the
+	// file, and the log on the socket is where it says why. Anything else but 200,
+	// or no answer at all, is tried again: the camera allows for a piece sent
+	// twice, and answers 409 while it still holds the first copy. If that keeps
+	// failing the socket is closed, which ends the run with nothing written.
+	async function sendPieces(f, size, ws) {
+		status('warning', 'Sending the firmware — keep this page open…');
+		for (let at = 0; at < f.size; at += size) {
+			for (let tries = 1; ; tries++) {
+				if (over || polling) return;
+				let why = 'The connection to the camera was lost while sending the file.';
+				let answered = false;
+				try {
+					const r = await rawFetch('/api/v1/upgrade/image?offset=' + at, { method: 'POST', body: f.slice(at, at + size) });
+					if (r.ok) break;
+					if (r.status === 410) return;
+					answered = true;
+					why = 'The camera stopped taking the file (' + r.status + ').';
+				} catch (err) {}
+				if (tries < 5) { await new Promise(go => setTimeout(go, 1000 * tries)); continue; }
+				if (over || polling) return;
+				// The camera may stop majestic as soon as it has it all, so silence
+				// after the last piece is not a failure: the socket says how it ends.
+				if (!answered && at + size >= f.size) return;
+				stopWaiting('danger', why + ' Nothing was written to flash.');
+				ws.close();
+				return;
+			}
+		}
+		if (!over && !polling) status('warning', 'Upgrading — do not power off…');
 	}
 })();
