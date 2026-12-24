@@ -369,7 +369,17 @@ has_cap pan || HORIZONTAL=0
 has_cap tilt || VERTICAL=0
 
 if [ "$gpio_ok" = 1 ]; then
-	gpio-motors "$HORIZONTAL" "$VERTICAL" 10
+	# How far and how fast a press moves is a property of the gearbox: the pad's
+	# five steps at 10 ms barely turn a high-reduction head. ptz_step multiplies
+	# the steps asked for, ptz_step_delay is the milliseconds per micro-step.
+	step=$(fw_printenv -n ptz_step 2>/dev/null)
+	if echo "$step" | grep -qE '^[1-9][0-9]?$'; then
+		HORIZONTAL=$((HORIZONTAL * step))
+		VERTICAL=$((VERTICAL * step))
+	fi
+	delay=$(fw_printenv -n ptz_step_delay 2>/dev/null)
+	echo "$delay" | grep -qE '^[1-9][0-9]?$' || delay=10
+	gpio-motors "$HORIZONTAL" "$VERTICAL" "$delay"
 	exit $?
 fi
 

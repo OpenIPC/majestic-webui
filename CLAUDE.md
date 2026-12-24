@@ -390,7 +390,7 @@ The most important file to read before editing anything. It defines:
 | `/etc/webui/ircut-scan.json` | the pin scan's journal, written and `sync`ed **before** any register is touched — in `/etc` rather than `/tmp` precisely so it survives the pad that stops the camera answering |
 | `/tmp/webui/` | scratch: sysinfo, schema cache, flash log, signature, scan state, locks |
 | `/tmp/system-reboot` | sentinel; its presence raises the "restart required" banner in `header.cgi` |
-| U-Boot env | `fw_printenv -n` / `fw_setenv` for `ethaddr`, `wlanssid`, `wlanpass`, `upgrade`, `sensor`, `soc`, and the PTZ family `ptz_control`/`ptz_gpio`/`ptz_port`/`ptz_speed`/`ptz_profile`/`ptz_caps` (legacy aliases `gpio_motors`, `ptz`), and `lens` (`fixed` on a board whose lens cannot be turned) |
+| U-Boot env | `fw_printenv -n` / `fw_setenv` for `ethaddr`, `wlanssid`, `wlanpass`, `upgrade`, `sensor`, `soc`, and the PTZ family `ptz_control`/`ptz_gpio`/`ptz_port`/`ptz_speed`/`ptz_profile`/`ptz_caps`/`ptz_step`/`ptz_step_delay` (legacy aliases `gpio_motors`, `ptz`), and `lens` (`fixed` on a board whose lens cannot be turned) |
 
 **A page that can see its pending state on every draw sets `restart_pending`
 before including the header, instead of touching the sentinel** — a flag nothing
