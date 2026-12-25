@@ -49,6 +49,19 @@ group('a camera with nothing to say is left alone');
 		rc.diagnose(sample({ venc0_rc_state: 2 }, { ok: false }), CFG, 0) === null);
 }
 
+group('the sentence holds in every bitrate mode');
+{
+	// The camera raises this verdict for a variable-bitrate stream as well, and
+	// nothing here is told which mode is set: a sentence that names one is
+	// wrong for whoever runs another (#822).
+	const f = rc.diagnose(sample({
+		venc0_rc_state: 2, venc0_mean_qp: 41, venc0_max_qp: 42,
+	}), CFG, 0);
+	check('the overshoot is reported', f && f.code === 'over-rate');
+	check('with the measured quantiser', /quantiser 41 .*ceiling of 42/.test(f.detail));
+	check('and no bitrate mode is named', !/constant|variable|CBR|VBR/i.test(f.detail));
+}
+
 group('absent is not zero');
 {
 	// The whole reason readState returns null rather than a number: every

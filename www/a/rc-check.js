@@ -117,8 +117,10 @@
 		// nonetheless binding -- and a sentence drawn from it sent somebody to
 		// the wrong setting with complete confidence.
 		//
-		// A constant-bitrate channel that sustains far past its target has run
-		// out of quantiser; that is the only way it happens. So the ceiling is
+		// A channel that sustains far past its bitrate has run out of
+		// quantiser, in the variable modes as in the constant one: there the
+		// number is a limit rather than a rate to hold, and compression is
+		// still what keeps the stream under it (#822). So the ceiling is
 		// named whenever there is one to raise, and the mean is reported as
 		// evidence rather than used as a test.
 		//
@@ -139,12 +141,12 @@
 		if (atLimit) {
 			detail += CEILING + ' is already at 51, the most compression the ' +
 				'encoder allows, so there is no headroom left to give it. ' +
-				'This scene needs a higher bitrate, a smaller frame, or fewer ' +
-				'frames per second.';
+				'This scene needs a higher bitrate, a smaller frame, fewer ' +
+				'frames per second, or keyframes further apart.';
 		} else if (haveQp) {
 			detail += 'It is averaging quantiser ' + meanQp + ' against a ' +
-				'ceiling of ' + maxQp + ', and on a constant-bitrate channel ' +
-				'running out of quantiser is what an overshoot means. Raising ' +
+				'ceiling of ' + maxQp + ', and a stream stays over its bitrate ' +
+				'when the encoder may not compress any harder. Raising ' +
 				CEILING + ' is what lets rate control reach the number.';
 		} else {
 			detail += 'A compression ceiling set too low is the usual cause -- ' +
