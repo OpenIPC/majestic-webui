@@ -154,6 +154,10 @@
 		const owned = {};
 		(info.assigned || []).forEach((a) => {
 			if (FOREIGN[a.role]) owned[a.pin] = FOREIGN[a.role];
+			// One lens's own filter is wired in that lens's fields, below the
+			// map: no role here draws it, so without this its pads read free.
+			if (a.lens && !info.assigned.some((x) => x.pin === a.pin && !x.lens))
+				owned[a.pin] = 'used by the IR-cut filter of lens ' + a.lens;
 			// A DIMMABLE lamp is configured as a PWM channel, and the pad that
 			// channel takes over is the SoC's, named in no field on this page.
 			// It is exactly as unpickable as the PTZ driver's pad: nothing here

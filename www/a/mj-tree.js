@@ -65,6 +65,15 @@
 		image: { home: 'isp', label: 'Picture' },
 	};
 
+	// A lens's own IR-cut pins, on a camera with several lenses. The filter is
+	// one subject to whoever looks for it, wherever its pins are written, so
+	// these sections have no leaf: Day / Night draws them, a heading a lens.
+	const LENS = /^lens([1-9])$/;
+	const LENS_HOME = (sec) => {
+		const m = LENS.exec(sec);
+		return m && { home: 'nightMode', label: 'IR-cut filter of lens ' + m[1] };
+	};
+
 	// A leftover the Live leaf can still draw (rule 3): a choice the schema
 	// names every value of, so the page can offer it as a row of labelled
 	// cells whose press saves and applies it. Anything less described stays
@@ -267,11 +276,14 @@
 		// Rule 3. The home has to be a section this schema carries, or the
 		// leftovers would be absorbed into a page that does not exist.
 		function leftoverHome(sec) {
-			const h = LEFTOVER_HOME[sec];
+			const h = LEFTOVER_HOME[sec] || LENS_HOME(sec);
 			return h && props[h.home] && props[h.home].properties ? h : null;
 		}
 
+		function guest(sec) { return LENS.test(sec) && !!leftoverHome(sec); }
+
 		function absorbed(sec) {
+			if (guest(sec)) return true;
 			const taken = liveFields().filter(f => f.section === sec).length;
 			const left = sectionFields(sec).length;
 			return taken > 0 && taken > left && (left === 0 || !!leftoverHome(sec));
@@ -285,7 +297,8 @@
 
 		function absorbedSections() {
 			const o = owner();
-			return o ? o.sections.filter(absorbed) : [];
+			const guests = groups().reduce((acc, g) => acc.concat(g.sections.filter(guest)), []);
+			return (o ? o.sections.filter((s) => !guest(s) && absorbed(s)) : []).concat(guests);
 		}
 
 		// What a leaf draws. The Live leaf has no schema section of its own: it
@@ -334,7 +347,7 @@
 		return {
 			groups, groupLiveFields, owner, liveFields, lifted, sectionFields,
 			absorbed, absorbedSections, leafFields, leafIds, liveId,
-			leftoverHome, homedAt,
+			leftoverHome, homedAt, guest,
 			pressApplied: (dot) => pressFields().some(f => f.dot === dot),
 			custom: () => custom,
 		};

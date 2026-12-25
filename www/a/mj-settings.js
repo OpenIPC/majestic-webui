@@ -462,7 +462,9 @@
 			if (tab === ROI_ID) tab = 'motionDetect';
 			// Nor is a bookmark to a section the Live leaf absorbed: an image
 			// bookmark lands where the image settings are.
-			if (absorbed(tab)) tab = LIVE_ID;
+			if (absorbed(tab)) {
+				tab = treeOf().guest(tab) ? treeOf().leftoverHome(tab).home : LIVE_ID;
+			}
 			if (leaves().includes(tab)) return tab;
 			const g = t.find(x => x.id === tab);
 			if (g) return g.sections[0].id;
@@ -2471,7 +2473,7 @@
 			monLight = lm && lightFollows;
 		night.disabled = monNight;
 		ircut.disabled = monIrcut || ircutParked ||
-			!active(getDotted(state.config, 'nightMode.irCutPin1'));
+			!active(nightCfg().irCutPin1);
 		light.disabled = monLight || lightParked || !lampWired;
 		// A control that cannot work should say which pin is missing — or that
 		// the actuator is deliberately parked, or that the monitor has it —
@@ -9271,7 +9273,10 @@
 		if (view.value != null) MC.pushChart(monChart, [view.value]);
 	}
 
-	function nightCfg() { return (state.config && state.config.nightMode) || {}; }
+	function nightCfg() {
+		return IRCUT ? IRCUT.wired(state.config)
+			: (state.config && state.config.nightMode) || {};
+	}
 	// Whether the light sensors wait out the two delays, as this camera's
 	// majestic declares it (IRCUT.sensorDwell): the status line and the
 	// finding about ignored settings say what the camera does, not what the
@@ -9292,7 +9297,8 @@
 	const TEST_DEPENDS = [
 		'nightMode.irCutPin1', 'nightMode.irCutPin2',
 		'nightMode.irCutSingleInvert',
-	];
+	].concat(...[1, 2, 3, 4].map((n) => ['irCutPin1', 'irCutPin2',
+		'irCutSingleInvert'].map((k) => 'lens' + n + '.' + k)));
 	// nightMode.irCut is in that set for one of its three values only. A
 	// verdict is about what happens when the camera pulses the pads, and
 	// moving day/night in or out of the job does not change that — a blocker
@@ -9353,6 +9359,13 @@
 				'a filter wired to the camera\'s own pins.' + (IRCUT.follows(nm)
 					? ' Switch the camera to night and back to see it move.' : '');
 		}
+		// The stills are camera 0's, which on a board that does not join its
+		// lenses is lens 1. A filter on another lens alone would move out of
+		// sight, and the verdict would be "stuck".
+		if (nm.lens > 1)
+			return 'This test looks through lens 1, and only lens ' + nm.lens +
+				' has a filter. Switch the camera to night and back and watch ' +
+				'that lens on the Live page.';
 		// Parked outranks wired: the daemon refuses to move a parked filter,
 		// so the test's toggle would silently do nothing and every verdict
 		// would read "stuck" on a filter that is fine.
@@ -9668,6 +9681,46 @@
 
 	function pinField(key) {
 		return state.fields.filter((f) => f.dot === 'nightMode.' + key)[0];
+	}
+
+	// The finds of a hunt over several lenses, staged in the fields they belong
+	// to: Day / Night's own where one pair moves every lens, each lens's
+	// otherwise. Answers what to say about it. The lens rows are drawn on this
+	// page only where the camera offers them, and a find with no field to go in
+	// is said, never dropped.
+	function stageLenses(finds, count, map) {
+		const S = window.MajesticIrcutScan;
+		const out = S.assign(finds, count, state.config);
+		const lost = [];
+		Object.keys(out).forEach((sec) => {
+			Object.keys(out[sec]).forEach((key) => {
+				const v = out[sec][key];
+				const f = state.fields.filter((x) => x.dot === sec + '.' + key)[0];
+				if (!f) {
+					if (v !== null && lost.indexOf(sec) < 0) lost.push(sec);
+					return;
+				}
+				if (key === 'irCutSingleInvert') f.setValue(v === true ? 'true' : 'false');
+				else f.setValue(v === null ? '' : String(v));
+			});
+		});
+		if (map && out.nightMode) {
+			const a = {};
+			PIN_KEYS.forEach((k) => {
+				const f = pinField(k), v = f ? f.getValue() : null;
+				if (isNumish(v)) a[k] = Number(v);
+			});
+			map.set(a);
+		}
+		runVisibility();
+		updateDirty();
+		return lost.length
+			? 'This page has no field for ' + lost.map((s) =>
+				s.replace(/^lens/, 'lens ')).join(' and ') +
+				', so its pins were not filled in.'
+			: 'The pins are filled in ' + (out.nightMode && out.nightMode.irCutPin1 !== null
+				? 'above' : 'under each lens on this page') +
+				' and <b>nothing is saved yet</b>. Press Save to keep them.';
 	}
 
 	// A one-pin filter's polarity, from the pin hunt's measurement, staged in
@@ -11214,6 +11267,13 @@
 			if (!raw) return;
 			let p = null;
 			try { p = JSON.parse(raw); } catch (e) { return; }
+			if (p && Array.isArray(p.finds) && p.lenses > 1) {
+				const words = stageLenses(p.finds, p.lenses, map);
+				paintRoles();
+				const where = box.querySelector('#mj-ircut-status');
+				if (where) where.innerHTML = '<b>From the pin hunt:</b> ' + words;
+				return;
+			}
 			const ok = (v) => typeof v === 'number' && isFinite(v) && v >= 0;
 			const single = !!(p && p.single === true);
 			if (!p || !ok(p.irCutPin1) || (!single && !ok(p.irCutPin2))) return;
@@ -11479,6 +11539,11 @@
 					sweep: (a, b) => { if (state.ircutMap === map) map.sweep(a, b); },
 					select: (pin) => { if (state.ircutMap === map) map.select(pin); },
 					changed: rereadPads,
+					useLenses: (finds, count, said) => {
+						const words = stageLenses(finds, count, map);
+						paintRoles();
+						if (said) said.innerHTML = words;
+					},
 					// A find made HERE has nowhere to travel to. It is staged
 					// through the same path the map's own edits take, so the
 					// save bar and the dirty tracking pick it up and nothing
@@ -14376,17 +14441,20 @@
 				// went on being satisfied by the saved one underneath it, so
 				// the sentence came back only after a save. Assigning worked
 				// and clearing did not, which is the half nobody tests.
-				const padOf = (k) => {
-					const f = (state.fields || []).find(x => x.dot === 'nightMode.' + k);
-					return f ? f.getValue() : getDotted(state.config, 'nightMode.' + k);
+				const dotOf = (d) => {
+					const f = (state.fields || []).find(x => x.dot === d);
+					return f ? f.getValue() : getDotted(state.config, d);
 				};
+				const padOf = (k) => dotOf('nightMode.' + k);
 				// isNumish, not a predicate of its own: GPIO 0 is a real pad
 				// and Number(false) is 0, so a hand-edited `irCutPin1: false`
 				// would otherwise read as one — the trap ircut-check's pin()
 				// carries a paragraph about. One spelling of "is this a pad",
 				// and it is the one testBlocker already asks with.
+				// A filter on pads of its own lens is wired as well.
 				const wiredPad = (lamp ? ['backlightPin'] : ['irCutPin1', 'irCutPin2'])
-					.some((k) => isNumish(padOf(k)));
+					.some((k) => isNumish(padOf(k))) ||
+					(!lamp && [1, 2, 3, 4].some((n) => isNumish(dotOf('lens' + n + '.irCutPin1'))));
 				// A dimmable lamp lives on a PWM channel and may have no pad at
 				// all, so for the lamp that is the other way to be wired.
 				const chans = lamp ? ['irLightPwmChannel', 'whiteLightPwmChannel']

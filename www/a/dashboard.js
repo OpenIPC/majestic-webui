@@ -224,7 +224,7 @@
 		// mjConfig() resolves {} when the fetch failed, and an empty config
 		// would diagnose as "no IR-cut pins configured" — a fetch that did not
 		// happen must never be reported as a camera that is wired wrong.
-		if (c && Object.keys(c).length) nmCfg = c.nightMode || {};
+		if (c && Object.keys(c).length) nmCfg = IC.wired(c);
 		// The banner is gated on this having arrived, so it has to repaint the
 		// moment it does; otherwise a camera whose heartbeat is down shows
 		// nothing at all.
@@ -296,7 +296,7 @@
 			.then(r => (r.ok ? r.json() : null))
 			.then((c) => {
 				if (!c || !Object.keys(c).length || gen !== wiringGen) return;
-				nmCfg = c.nightMode || {};
+				nmCfg = IC.wired(c);
 				paintIrcut();
 			})
 			.catch(() => {});
@@ -367,7 +367,7 @@
 							'wired, so nothing was changed. Try again.');
 						return;
 					}
-					const now = c.nightMode || {};
+					const now = IC.wired(c);
 					wiringGen++;
 					nmCfg = now;
 					const f = IC.diagnose(now, ircutSample, ircutTrackNow, ircutPic,

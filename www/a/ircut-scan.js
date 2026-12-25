@@ -60,6 +60,24 @@
 	// Settle between actuating and believing the picture: the filter is
 	// mechanical and the encoder is a couple of frames behind it.
 	const SETTLE_MS = 900;
+	// The same, for an answer that has to be right rather than quick. The
+	// colour follows the white balance, and that can be slow to let go of an
+	// infrared picture: measured on an HI3519DV500 with two OS04A10s, opening the
+	// filter showed after 0.6 s and closing it after 4.2 s. Read at SETTLE_MS the
+	// closing move was still invisible, so it was credited to the NEXT drive --
+	// the pair the other way round, or another pair altogether.
+	const PROVE_MS = 5500;
+	// How many pairs back such a late change can have come from.
+	const PROVE_BACK = 4;
+	// A filter that stands OPEN is the hard one: if the first ordering of its
+	// pair closes it, the second opens it again before the picture has said
+	// anything, and the right pair goes by unseen. So while a lens that is
+	// waited for does not look like daylight (gmin at or over LOOKS_OPEN, the
+	// bound ircut-check.js day() uses), pairs are taken in groups of this many
+	// and each group once more with the orderings swapped: one of the two goes
+	// leaves the filter closed, with time to show it.
+	const GROUP = 6;
+	const LOOKS_OPEN = 0.6;
 	// A held pad: how long the camera holds it, and when into the hold the
 	// picture is read. The read has to land before the hold ends, snapshot
 	// and all, so it is taken well inside it; majestic will not hold a pad
@@ -377,11 +395,29 @@
 	//   io.look() -> stats from a/ircut-check.js
 	//   io.wait(ms), io.onStep({a, b, index, total, single}), io.stopped()
 	//
+	// On a camera with several lenses io.look() answers an ARRAY, one reading per
+	// lens, and opts.lenses is how many. Each lens may have a filter of its own,
+	// on the same pads as another's or not, and a pad says nothing about whose
+	// it is -- so every lens is watched on every trial, a hit belongs to the
+	// lenses whose picture moved, and the run goes on until each has an answer.
+	// res.finds holds them: {lenses: [indices], pins: what finish() measured,
+	// against: [indices the same pads move the other way]}. io.onFind(find,
+	// waiting) hears each as it is made. opts.answered lists lenses a resumed
+	// scan has already placed.
+	//
 	// Nothing is written to the camera's configuration here. The scan proposes;
 	// saving and testing are separate, deliberate acts.
 	function run(io, list, opts) {
 		opts = opts || {};
 		const settle = opts.settleMs === undefined ? SETTLE_MS : opts.settleMs;
+		const prove = opts.settleMs === undefined ? PROVE_MS : opts.settleMs;
+		const lenses = opts.lenses > 1 ? opts.lenses : 1;
+		const looks = () => io.look().then((v) => (Array.isArray(v) ? v : [v]));
+		const waiting = {};
+		for (let i = 0; i < lenses; i++) waiting[i] = 1;
+		(opts.answered || []).forEach((i) => { delete waiting[i]; });
+		const left = () => Object.keys(waiting).map(Number);
+		const finds = [];
 
 		// The baseline is read before anything is driven. Folding the first
 		// trial's own result into it would make that pair invisible — and the
@@ -393,13 +429,74 @@
 		const trial = (a, b) =>
 			io.drive(a, b)
 				.then((r) => (r && r.done === false) ? null
-					: io.wait(settle).then(() => io.look()))
+					: io.wait(settle).then(looks))
 				.then((after) => {
 					if (!after) return null;
-					const c = classify(base.gmin, after.gmin);
-					if (c) base = after;
-					return c ? { a: a, b: b, opens: c.opens, after: after } : null;
+					// Every lens keeps its own baseline, answered or not: a
+					// pair sharing a pad with a found filter may move that one
+					// again, and it must not be held against the others.
+					const moved = [];
+					after.forEach((st, i) => {
+						const c = classify(base[i].gmin, st.gmin);
+						if (!c) return;
+						base[i] = st;
+						if (waiting[i]) moved.push({ lens: i, opens: c.opens });
+					});
+					return moved.length
+						? { a: a, b: b, opens: moved[0].opens, moved: moved } : null;
 				});
+
+		// A change was seen. Which pair made it, and which way round, is settled
+		// here and nowhere else: a pair is driven both ways, each given time to
+		// show, and the two pictures are compared. A lens whose picture differs
+		// has its filter on that pair, wherever the filter stood before. The pair
+		// under test is asked first, then the ones before it, because a slow
+		// white balance shows a move late (PROVE_MS). None of them answering is a
+		// change of light, and no find at all.
+		//
+		// A filter wired across the same pads the other way round is told apart,
+		// not lumped in: the two can never be in the same position, and only one
+		// can be right.
+		const still = (a, b) => io.drive(a, b).then((r) =>
+			(r && r.done === false) ? null : io.wait(prove).then(looks));
+		const proven = (pairsBack) => {
+			if (!pairsBack.length || (io.stopped && io.stopped()))
+				return Promise.resolve(null);
+			const a = pairsBack[0][0], b = pairsBack[0][1];
+			let high = null;
+			return still(a, b).then((v) => {
+				high = v;
+				return v && still(b, a);
+			}).then((low) => {
+				if (!low) return proven(pairsBack.slice(1));
+				base = low;
+				const opensA = {};
+				left().forEach((k) => {
+					const c = classify(low[k].gmin, high[k].gmin);
+					if (c) opensA[k] = c.opens;
+				});
+				const all = Object.keys(opensA).map(Number);
+				if (!all.length)
+					return io.release(a, b).then(() => proven(pairsBack.slice(1)));
+				const opens = opensA[all[0]];
+				const same = all.filter((k) => opensA[k] === opens);
+				const hit = opens ? { a: a, b: b, opens: true } : { a: b, b: a, opens: true };
+				const one = Object.assign({}, io, {
+					look: () => looks().then((v) => v[same[0]]),
+				});
+				return finish(one, hit, base[same[0]], prove).then((pins) => ({
+					hit: hit, pair: pairsBack[0], lenses: same, pins: pins,
+					against: all.filter((k) => opensA[k] !== opens),
+				}));
+			});
+		};
+		const keep = (f) => {
+			finds.push({ lenses: f.lenses, against: f.against, pins: f.pins });
+			f.lenses.concat(f.against).forEach((i) => { delete waiting[i]; });
+			if (io.onFind) io.onFind(finds[finds.length - 1], left());
+			// finish() drove the pads after `base` was read.
+			return left().length ? looks().then((v) => { base = v; }) : null;
+		};
 
 		// A frame a colour statistic can be taken of: enough of it lit
 		// (ircut-check.js stats() 'lit'). A dark or blank frame scores gmin 0,
@@ -417,18 +514,18 @@
 		// came back after that answer may have been taken after the release:
 		// it is thrown away rather than credited to the hold.
 		const holdLook = (p) => {
-			let rest = null, during = null, let_go = false, outcome = null;
-			return io.look().then((st) => {
+			let rest = null, during = null, let_go = false;
+			return looks().then((st) => {
 				rest = st;
 				if (io.stopped && io.stopped()) return null;
 				const held = Promise.resolve(io.hold(p, HOLD_MS)).then(
-					(r) => { let_go = true; outcome = r; return r; },
+					(r) => { let_go = true; return r; },
 					(e) => { let_go = true; throw e; });
 				// Watched from the moment it is sent, so a failure is never
 				// an unhandled rejection while the snapshot is still out.
 				held.catch(() => {});
 				return io.wait(Math.min(HOLD_LOOK_MS, settle))
-					.then(() => io.look())
+					.then(looks)
 					.then((st) => { during = let_go ? null : st; return held; })
 					.then((r) => {
 						// Only a reply that says a hold was done is one. A
@@ -437,7 +534,11 @@
 						// every pad as tried and still.
 						if (!r || r.done !== true || typeof r.ms !== 'number')
 							return { refused: true };
-						return io.wait(settle).then(() => io.look())
+						// Coming back can show late, as closing does; asked
+						// of a pad that moved something, so the wait is rare.
+						const moved = during && left().some((k) => rest[k] &&
+							during[k] && classify(rest[k].gmin, during[k].gmin));
+						return io.wait(moved ? prove : settle).then(looks)
 							.then((after) => ({ rest: rest, during: during, after: after }));
 					});
 			});
@@ -446,15 +547,24 @@
 		// way back -- to within a third of the change, and to below the hit
 		// threshold. Not crossing the threshold on release alone would accept
 		// a change that barely cleared it and then stayed.
+		const springOf = (h, i) => {
+			const at = [h.rest, h.during, h.after].map((v) => v && v[i]);
+			if (!at.every(usable)) return { verdict: 'unclear' };
+			const c = classify(at[0].gmin, at[1].gmin);
+			if (!c) return { verdict: null };
+			const off = at[2].gmin - at[0].gmin;
+			if (Math.abs(off) >= HIT_DELTA || Math.abs(off) > Math.abs(c.delta) / 3)
+				return { verdict: 'unclear' };
+			return { verdict: 'spring', opens: c.opens };
+		};
+		// The same over the lenses still waiting: the ones that sprang, and
+		// where none did, whether any of them could not be read.
 		const spring = (h) => {
 			if (!h || h.refused) return { verdict: h ? 'refused' : null };
-			if (![h.rest, h.during, h.after].every(usable)) return { verdict: 'unclear' };
-			const c = classify(h.rest.gmin, h.during.gmin);
-			if (!c) return { verdict: null };
-			const left = h.after.gmin - h.rest.gmin;
-			if (Math.abs(left) >= HIT_DELTA || Math.abs(left) > Math.abs(c.delta) / 3)
-				return { verdict: 'unclear' };
-			return { verdict: 'spring', c: c };
+			const each = left().map((i) => Object.assign({ lens: i }, springOf(h, i)));
+			const sprang = each.filter((e) => e.verdict === 'spring');
+			if (sprang.length) return { verdict: 'spring', moved: sprang };
+			return { verdict: each.some((e) => e.verdict === 'unclear') ? 'unclear' : null };
 		};
 		const tally = { refused: 0, unclear: 0, held: 0 };
 		const singleTrial = (p) => holdLook(p).then((h) => {
@@ -469,8 +579,15 @@
 			if (io.stopped && io.stopped()) return null;
 			return holdLook(p).then((h2) => {
 				const s2 = spring(h2);
-				if (s2.verdict === 'spring' && s2.c.opens === s1.c.opens)
-					return { pad: p, opens: s1.c.opens };
+				const twice = s2.verdict !== 'spring' ? [] : s1.moved.filter((m) =>
+					s2.moved.some((n) => n.lens === m.lens && n.opens === m.opens));
+				if (twice.length) {
+					const opens = twice[0].opens;
+					const those = (o) => twice.filter((m) => m.opens === o)
+						.map((m) => m.lens);
+					return { pad: p, opens: opens,
+						lenses: those(opens), against: those(!opens) };
+				}
 				tally.unclear++;
 				return null;
 			});
@@ -489,33 +606,92 @@
 				io.onStep({ a: p, b: null, single: true, index: j, total: holdPads.length });
 			}
 			return singleTrial(p).then((hit) => {
-				if (hit) return { found: null, single: hit, done: false };
+				if (hit && lenses === 1) return { found: null, single: hit, done: false };
 				if (io.heldDone) io.heldDone(p);
-				return holdStep(j + 1);
+				if (!hit) return holdStep(j + 1);
+				return Promise.resolve(keep({ lenses: hit.lenses, against: hit.against,
+					pins: onePad(hit) })).then(() => (left().length ? holdStep(j + 1)
+					: { found: null, done: true }));
 			});
 		};
 
-		const step = (i) => {
+		// The pairs a change could have come from, newest first.
+		let recent = [];
+		const open = () => left().some((k) => base[k].gmin >= LOOKS_OPEN);
+		// `swapped` is a group's second go (GROUP).
+		const step = (i, swapped) => {
 			if (io.stopped && io.stopped())
 				return Promise.resolve({ found: null, done: false, stopped: true });
-			if (i >= list.length) return holdStep(0);
-			const a = list[i][0], b = list[i][1];
+			if (i >= list.length) return late(() => holdStep(0), () => step(list.length - 1));
+			const a = list[i][swapped ? 1 : 0], b = list[i][swapped ? 0 : 1];
 			if (io.onStep) io.onStep({ a: a, b: b, index: i, total: list.length });
+			const ends = (i + 1) % GROUP === 0 || i === list.length - 1;
+			const first = i - i % GROUP;
+			const again = () => step(i, swapped);
+			const back = () => ({ again: !swapped && open() });
+			// Before a group is gone over again, and before it is left, a
+			// late change has to be seen: the next drive could undo it.
+			const next = () => {
+				if (!ends) return step(i + 1, swapped);
+				if (swapped) return late(() => step(i + 1), again);
+				if (!open()) return step(i + 1);
+				return late(() => (open() ? step(first, true) : step(i + 1)), again);
+			};
 			// Both orderings before moving on: one of them drives the direction
 			// the filter is not already in, and only that one changes anything.
+			recent = [[a, b]].concat(recent).slice(0, PROVE_BACK);
 			return trial(a, b)
 				.then((hit) => hit || trial(b, a))
-				.then((hit) => {
-					if (hit) return { found: hit, done: false };
+				.then((hit) => (hit ? settleHit(next, again, back) :
 					// Ruled out: hand the pads back the way they were found,
-					// which for an untouched pad is floating.
-					return io.release(a, b).then(() => step(i + 1));
+					// which for an untouched pad is floating. A pair that is
+					// still to be gone over again is not done yet, and must
+					// not be recorded as done.
+					io.release(a, b, back()).then(next)));
+		};
+		// `next` goes on past the pair under test, `again` tries it once more:
+		// a change that proves to be an earlier pair's says nothing about this
+		// one, which was read through it.
+		const settleHit = (next, again, back) => {
+			const under = recent[0];
+			return proven(recent).then((f) => {
+				recent = [];
+				if (io.stopped && io.stopped() && !f)
+					return { found: null, done: false, stopped: true };
+				if (!f) return io.release(under[0], under[1], back && back()).then(next);
+				if (lenses === 1) return { found: f.hit, pins: f.pins, done: false };
+				// The pads of a find stay braked -- letting go of them would
+				// spring a brake-held filter open -- so the pair is recorded
+				// as done without being released.
+				return Promise.resolve(keep(f)).then(() => {
+					if (io.pairDone) io.pairDone(f.pair[0], f.pair[1]);
+					if (!left().length) return { found: null, done: true };
+					return f.pair === under ? next() : again();
 				});
+			});
+		};
+		// One more look, once anything late has had time to show.
+		const late = (next, again) => {
+			if (!recent.length) return next();
+			return io.wait(prove).then(looks).then((v) => {
+				const moved = left().some((k) => classify(base[k].gmin, v[k].gmin));
+				base = v;
+				if (moved) return settleHit(next, again);
+				recent = [];
+				return next();
+			});
 		};
 
-		return io.look().then((first) => {
+		// Later trials may have moved a filter found earlier: one that shares a
+		// pad with the pair under test, or one that springs open when a pad of
+		// its own is let go. Each is left closed, as a find of one lens is.
+		const closeAll = () => finds.filter((f) => !f.pins.single)
+			.reduce((p, f) => p.then(() =>
+				io.drive(f.pins.closesWhenHigh, f.pins.opensWhenHigh)), Promise.resolve());
+
+		return looks().then((first) => {
 			base = first;
-			return step(0);
+			return left().length ? step(0) : { found: null, done: true };
 		}).then((res) => {
 			// What the one-pad pass could not answer: a refused hold is a pad
 			// never driven, and an unclear one a change nobody could confirm.
@@ -523,15 +699,13 @@
 			// this run did not settle.
 			res.holds = { planned: holdPads.length, held: tally.held,
 				refused: tally.refused, unclear: tally.unclear };
+			res.finds = finds;
+			if (lenses > 1) return closeAll().then(() => res);
 			if (res.single) {
 				res.pins = onePad(res.single);
 				return res;
 			}
-			if (!res.found) return res;
-			return finish(io, res.found, base, settle).then((d) => {
-				res.pins = d;
-				return res;
-			});
+			return res;
 		});
 	}
 
@@ -624,11 +798,51 @@
 		};
 	}
 
+	// Where the finds of a run over several lenses go in the configuration, as
+	// {section: {irCutPin1, irCutPin2, irCutSingleInvert}}; a null clears.
+	//
+	// One find that moved every lens is the camera's filter wiring as a whole,
+	// and nightMode's pins say exactly that. Anything less belongs to the lenses
+	// it moved, each in its own section -- two lenses on one pair name the same
+	// pads twice, which majestic counts once.
+	//
+	// `now` is the configuration as it stands. nightMode's coils are cleared
+	// where a lens has taken one of their pads: left there, they would go on
+	// driving the old idea of that filter against the measured one.
+	function assign(finds, lenses, now) {
+		const out = {};
+		const pinsOf = (f) => ({
+			irCutPin1: f.pins.irCutPin1, irCutPin2: f.pins.irCutPin2,
+			irCutSingleInvert: f.pins.single ? f.pins.irCutSingleInvert : null,
+		});
+		const taken = {};
+		(finds || []).forEach((f) => {
+			if (f.lenses.length === lenses) {
+				out.nightMode = pinsOf(f);
+				for (let n = 1; n <= lenses; n++) out['lens' + n] = NONE();
+				return;
+			}
+			[f.pins.irCutPin1, f.pins.irCutPin2].forEach((p) => {
+				if (typeof p === 'number') taken[p] = 1;
+			});
+			f.lenses.forEach((i) => { out['lens' + (i + 1)] = pinsOf(f); });
+		});
+		const nm = (now && now.nightMode) || {};
+		if (!out.nightMode && [nm.irCutPin1, nm.irCutPin2].some((p) => taken[p]))
+			out.nightMode = NONE();
+		return out;
+	}
+	function NONE() {
+		return { irCutPin1: null, irCutPin2: null, irCutSingleInvert: null };
+	}
+
 	const api = {
+		assign: assign,
 		pairs: pairs, classify: classify, casualty: casualty, run: run, finish: finish,
 		singles: singles, pads: pads, eligible: eligible, onePad: onePad, HOLD_MS: HOLD_MS, HOLD_LOOK_MS: HOLD_LOOK_MS,
 		stamp: stamp, remaining: remaining, resumeVerdict: resumeVerdict, key: key,
 		KNOWN_PAIRS: KNOWN_PAIRS, HIT_DELTA: HIT_DELTA, SETTLE_MS: SETTLE_MS,
+		PROVE_MS: PROVE_MS,
 	};
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticIrcutScan = api;

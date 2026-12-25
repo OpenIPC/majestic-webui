@@ -160,6 +160,26 @@
 			' s, up from the ' + asked + ' s set below. ';
 	}
 
+	// Day / Night as the filter rules here read it, on a camera whose filters
+	// are wired lens by lens (lens1.irCutPin1 and on). Nothing in nightMode
+	// names a pin there, and read alone it says the camera has no filter, which
+	// is a finding about a camera that is wired. The first lens that has one
+	// stands in: the rules ask whether the filter is driven and how, and every
+	// lens's is driven at the same moment. `lens` says whose pins they are.
+	function wired(cfg) {
+		const nm = (cfg && cfg.nightMode) || {};
+		if (has(nm.irCutPin1) || has(nm.irCutPin2)) return nm;
+		for (let n = 1; n <= 9; n++) {
+			const l = cfg && cfg['lens' + n];
+			if (l && has(l.irCutPin1)) {
+				return Object.assign({}, nm, { irCutPin1: l.irCutPin1,
+					irCutPin2: l.irCutPin2, irCutSingleInvert: l.irCutSingleInvert,
+					lens: n });
+			}
+		}
+		return nm;
+	}
+
 	// The wiring a verdict was measured against, as one comparable string.
 	//
 	// Four settings, and only four: the two pads, the single-pad invert, and
@@ -2030,7 +2050,7 @@
 
 	const api = {
 		diagnose: diagnose, tracker: tracker, monitorView: monitorView,
-		wiringKey: wiringKey, settledBy: settledBy, follows: follows,
+		wired: wired, wiringKey: wiringKey, settledBy: settledBy, follows: follows,
 		mode: mode, unfittedOffer: unfittedOffer,
 		motorDriven: motorDriven, motorLine: motorLine,
 		projector: projector, sensorDwell: sensorDwell, lightAdc: lightAdc,

@@ -549,8 +549,20 @@
 			const t = host.querySelector('#mj-scan-t');
 			const s = host.querySelector('#mj-scan-s');
 			host.querySelector('#mj-scan-stop').addEventListener('click', () => { stop = true; });
-
-			S.run({
+			// Several lenses, several filters perhaps: every lens is watched.
+			// Asked now and not when the card was drawn, because a sensor can
+			// come up or go away between two scans.
+			const EYE = window.MajesticLensEye;
+			let eyes = null;
+			const seen = EYE && window.mjSources
+				? window.mjSources().then((list) => EYE.lenses(list)) : Promise.resolve([]);
+			seen.then((lenses) => {
+				if (!lenses.length) return lenses;
+				t.textContent = 'Opening the picture of each lens\u2026';
+				const box = el('div');
+				host.insertBefore(box, t);
+				return EYE.open(box, lenses).then((e) => { eyes = e; return lenses; });
+			}).then((lenses) => S.run({
 				// A refusal and a failure are not the same answer. The endpoint
 				// guards pads with owners and says so with a 200 carrying
 				// done:false — that pair is skipped and the sweep goes on. A
@@ -591,11 +603,14 @@
 				// range it was started with rides along, because a reload
 				// empties the page's copy and resuming over the whole chip is
 				// not resuming.
-				release: (a, b) => {
+				//
+				// Unless the scan means to come back to the pair (`again`):
+				// stopped before it does, that pair has not been settled.
+				release: (a, b, opts) => {
 					const pr = scanProgress() || { sig: sig, done: [] };
 					pr.range = range;
 					const k = S.key(a, b);
-					if (pr.done.indexOf(k) < 0) pr.done.push(k);
+					if (!(opts && opts.again) && pr.done.indexOf(k) < 0) pr.done.push(k);
 					scanRemember(pr);
 					return FETCH(
 						'/api/v1/gpio?park=' + a + ',' + b + '&mode=float',
@@ -631,12 +646,35 @@
 					if (pr.held.indexOf(p) < 0) pr.held.push(p);
 					scanRemember(pr);
 				},
-				look: () => window.MajesticIrcut.snapshot('/image.jpg'),
+				look: () => (eyes ? eyes.look()
+					: window.MajesticIrcut.snapshot('/image.jpg')),
+				// A lens answered: written down, so a scan that is cut short
+				// or carried on later keeps it, and said while the others are
+				// still being looked for.
+				onFind: (f, waiting) => {
+					const pr = scanProgress() || { sig: sig, done: [] };
+					pr.range = range;
+					pr.finds = (pr.finds || []).concat([f]);
+					scanRemember(pr);
+					const p = el('p', 'small mb-1');
+					p.innerHTML = '<b>' + lensWords(f, lenses.length) + '</b>' +
+						(waiting.length ? ' Still looking for ' +
+							lensNames(waiting) + '.' : '');
+					host.insertBefore(p, t);
+				},
+				pairDone: (a, b) => {
+					const pr = scanProgress() || { sig: sig, done: [] };
+					pr.range = range;
+					const k = S.key(a, b);
+					if (pr.done.indexOf(k) < 0) pr.done.push(k);
+					scanRemember(pr);
+				},
 				wait: (ms) => new Promise((r) => setTimeout(r, ms)),
 				stopped: () => stop || stopped || generation !== gen,
 				onStep: (st) => {
 					if (st.single) {
-						t.textContent = 'No pair moved it. Holding pin ' + st.a +
+						t.textContent = (lenses.length ? 'No other pair moved a filter.'
+							: 'No pair moved it.') + ' Holding pin ' + st.a +
 							', for a filter on one pin';
 						s.textContent = (st.index + 1) + ' of ' + st.total + ' pins';
 						pins.sweep(st.a, null);
@@ -655,10 +693,19 @@
 				// pads from, and a pin with no partner is in no pair at all.
 				pads: S.pads(info, { part: part, only: range }),
 				held: (prog && prog.held) || [],
+				lenses: lenses.length,
+				answered: ((prog && prog.finds) || []).reduce((acc, f) =>
+					acc.concat(f.lenses, f.against), []),
 			}).then((res) => {
 				pins.sweep(null, null);
+				if (eyes) { eyes.close(); eyes = null; }
 				// A sweep that ran to the end has nothing to carry on from.
+				const all = ((scanProgress() || {}).finds) || res.finds || [];
 				if (res.done) scanRemember(null);
+				if (lenses.length && all.length) {
+					lensCard(host, info, all, lenses.length, res);
+					return;
+				}
 				const found = res.pins;
 				if (!found) {
 					const h = res.holds || {};
@@ -813,7 +860,8 @@
 					if (link) link.click();
 					else location.href = 'camera.cgi?tab=nightMode';
 				});
-			}).catch((e) => {
+			})).catch((e) => {
+				if (eyes) { eyes.close(); eyes = null; }
 				// A request that did not come back. The run has stopped, so
 				// the highlighted pin and the Scanning card go with it; the
 				// in-flight pin stays recorded, because whether the camera
@@ -823,11 +871,97 @@
 					'<span class="mj-cap">Find the day/night filter</span>' +
 					'<span class="mj-live-rule"></span></div>' +
 					'<div class="alert alert-warning py-2 px-3 mb-0 small">' +
-					'<b>The scan stopped: the camera did not answer.</b> ' +
+					'<b>' + (/^Lens \d/.test(String((e && e.message) || ''))
+						? 'The scan stopped: the picture of a lens could not be read.'
+						: 'The scan stopped: the camera did not answer.') + '</b> ' +
 					esc(String((e && e.message) || e)) + '</div>';
 			});
 		});
 	}
+	// "lens 1", "lenses 1 and 2" -- from indices, which count from 0.
+	function lensNames(at) {
+		const n = at.map((i) => i + 1);
+		return n.length === 1 ? 'lens ' + n[0]
+			: 'lenses ' + n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1];
+	}
+
+	// One find of a run over several lenses, as a sentence.
+	function lensWords(f, count) {
+		const p = f.pins;
+		const whose = f.lenses.length === count && count > 1
+			? 'every lens (' + lensNames(f.lenses) + ')' : lensNames(f.lenses);
+		return (p.single
+			? 'Pin ' + esc(String(p.pad)) + ' moves the filter of ' + whose +
+				', held ' + (p.irCutSingleInvert ? 'low' : 'high') + ' to open it.'
+			: 'Pins ' + esc(String(p.irCutPin1)) + ' and ' + esc(String(p.irCutPin2)) +
+				' move the filter of ' + whose + '; ' + esc(String(p.closesWhenHigh)) +
+				' closes it.');
+	}
+
+	// What a run over several lenses came to: which pins move which lenses, the
+	// lenses nothing answered for, and one button that puts it all in the
+	// fields. Which section each find belongs in is ircut-scan.js's assign().
+	function lensCard(host, info, finds, count, res) {
+		const S = SCAN();
+		const answered = {};
+		finds.forEach((f) => f.lenses.concat(f.against)
+			.forEach((i) => { answered[i] = 1; }));
+		const none = [];
+		for (let i = 0; i < count; i++) if (!answered[i]) none.push(i);
+		const h = res.holds || {};
+		const notes = [];
+		if (none.length) {
+			notes.push(res.done && !res.stopped && !h.refused && !h.unclear
+				? 'Nothing tried moved a filter on ' + lensNames(none) +
+					'. It may have none, or be on pins this scan did not reach.'
+				: 'The scan did not settle ' + lensNames(none) +
+					'. Carrying on picks up where it stopped.');
+		}
+		finds.filter((f) => f.against.length).forEach((f) => {
+			notes.push('The same pins move the filter of ' + lensNames(f.against) +
+				' the other way: one opens while the other closes. The camera ' +
+				'moves every filter the same way, so only one of the two can be ' +
+				'right until the wires of one are swapped.');
+		});
+		finds.filter((f) => !f.pins.settled).forEach((f) => {
+			notes.push('The checks on ' + lensNames(f.lenses) + ' did not finish, so ' +
+				'its filter may not have been left closed. Look at the picture ' +
+				'before trusting it.');
+		});
+		host.innerHTML = '<div class="mj-live-grp-head">' +
+			'<span class="mj-cap">Find the day/night filter</span>' +
+			'<span class="mj-live-rule"></span></div>' +
+			'<div class="alert ' + (none.length || notes.length ? 'alert-warning'
+				: 'alert-success') + ' py-2 px-3 mb-2 small"><b>Found.</b> ' +
+			finds.map((f) => lensWords(f, count)).join(' ') +
+			notes.map((n) => '<br>' + esc(n)).join('') + '</div>' +
+			'<button type="button" class="btn btn-primary btn-sm" id="mj-scan-use">' +
+			'Use these pins</button>' +
+			(none.length && !res.done
+				? ' <button type="button" class="btn btn-outline-secondary btn-sm" ' +
+					'id="mj-scan-more">Carry on</button>' : '') +
+			'<p class="x-small text-secondary mb-0 mt-2" id="mj-scan-used"></p>';
+		const said = host.querySelector('#mj-scan-used');
+		const more = host.querySelector('#mj-scan-more');
+		if (more) more.addEventListener('click', () => openScan(state.info || info));
+		host.querySelector('#mj-scan-use').addEventListener('click', () => {
+			if (pins.useLenses) { pins.useLenses(finds, count, said); return; }
+			try {
+				sessionStorage.setItem(PROPOSAL_KEY, JSON.stringify({
+					finds: finds, lenses: count, sig: S.stamp(state.info || info),
+				}));
+			} catch (e) {
+				said.textContent = 'This browser would not carry the find across. ' +
+					'Set the pins above on the Day / Night page.';
+				return;
+			}
+			const link = document.querySelector(
+				'#mj-settings-nav a.nav-link[href*="tab=nightMode"]');
+			if (link) link.click();
+			else location.href = 'camera.cgi?tab=nightMode';
+		});
+	}
+
 	// The resting state: what this is, and the one button that starts it.
 	//
 	// The warning is not here. It belongs on the confirm card, next to the
