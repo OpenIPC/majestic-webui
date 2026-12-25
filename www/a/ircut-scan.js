@@ -62,7 +62,7 @@
 	const SETTLE_MS = 900;
 	// The same, for an answer that has to be right rather than quick. The
 	// colour follows the white balance, and that can be slow to let go of an
-	// infrared picture: measured on an HI3519DV500 with two OS04A10s, opening the
+	// infrared picture: measured on an HI3519DV500, opening the
 	// filter showed after 0.6 s and closing it after 4.2 s. Read at SETTLE_MS the
 	// closing move was still invisible, so it was credited to the NEXT drive --
 	// the pair the other way round, or another pair altogether.
@@ -175,6 +175,9 @@
 		(info.held || []).forEach((h) => {
 			if (h.owner && h.owner !== 'sysfs') skip[h.pin] = 1;
 		});
+		// What the chip says a pad is carrying right now: the camera refuses to
+		// drive those, so a pair with one in it can only cost a round trip.
+		Object.keys(info.padNow || {}).forEach((p) => { skip[Number(p)] = 1; });
 
 		// A range the owner drew, as a limit on WHICH PADS may be tried rather
 		// than where to start.
@@ -454,6 +457,12 @@
 		// white balance shows a move late (PROVE_MS). None of them answering is a
 		// change of light, and no find at all.
 		//
+		// Then the first way again, and the picture has to come back. Behind a
+		// driver chip a pad works alone, whatever its partner: with the filter
+		// already open, "39 closes it" read as open one way round and closed the
+		// other for every pair with 39 in it, and 38 and 39 were reported where 36
+		// was the pad that opens it. Only the filter's own pair does all three.
+		//
 		// A filter wired across the same pads the other way round is told apart,
 		// not lumped in: the two can never be in the same position, and only one
 		// can be right.
@@ -464,17 +473,32 @@
 				return Promise.resolve(null);
 			const a = pairsBack[0][0], b = pairsBack[0][1];
 			let high = null;
+			const opensA = {};
+			// Which lenses `v` shows changed from `low`, and which way.
+			const differ = (low, v, into) => left().forEach((k) => {
+				const c = classify(low[k].gmin, v[k].gmin);
+				if (c) into[k] = c.opens;
+			});
 			return still(a, b).then((v) => {
 				high = v;
 				return v && still(b, a);
 			}).then((low) => {
-				if (!low) return proven(pairsBack.slice(1));
+				if (!low) return null;
 				base = low;
-				const opensA = {};
-				left().forEach((k) => {
-					const c = classify(low[k].gmin, high[k].gmin);
-					if (c) opensA[k] = c.opens;
+				differ(low, high, opensA);
+				if (!Object.keys(opensA).length) return low;
+				return still(a, b).then((again) => {
+					if (!again) return null;
+					base = again;
+					const twice = {};
+					differ(low, again, twice);
+					Object.keys(opensA).forEach((k) => {
+						if (twice[k] !== opensA[k]) delete opensA[k];
+					});
+					return again;
 				});
+			}).then((last) => {
+				if (!last) return proven(pairsBack.slice(1));
 				const all = Object.keys(opensA).map(Number);
 				if (!all.length)
 					return io.release(a, b).then(() => proven(pairsBack.slice(1)));

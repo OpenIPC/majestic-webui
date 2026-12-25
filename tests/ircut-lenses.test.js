@@ -14,7 +14,8 @@ const scan = require(path.join(__dirname, '..', 'www', 'a', 'ircut-scan.js'));
 const pic = (open) => ({ gmin: open ? 0.98 : 0.03, n: 9000, lit: 0.9 });
 
 // filters: {lens, open, close, spring, isOpen}. `close` null is a one-pad
-// filter, open while `open` is held high (or closed, with `inverted`).
+// filter, open while `open` is held high (or closed, with `inverted`). `alone`
+// is a driver chip: either pad high moves the filter, whatever the other one is.
 function board(lenses, filters) {
 	const log = [];
 	let held = null;
@@ -28,8 +29,8 @@ function board(lenses, filters) {
 				log.push(hi + '>' + lo);
 				f.forEach((x) => {
 					if (x.close === null) return;
-					if (hi === x.open && lo === x.close) x.isOpen = true;
-					if (hi === x.close && lo === x.open) x.isOpen = false;
+					if (hi === x.open && (x.alone || lo === x.close)) x.isOpen = true;
+					if (hi === x.close && (x.alone || lo === x.open)) x.isOpen = false;
 				});
 				return Promise.resolve({ done: true });
 			},
@@ -185,6 +186,22 @@ function slow(b) {
 		hold: undefined,
 	});
 }
+// The same board's second lens: 36 opens, 39 closes, each on its own. A filter
+// found open made every pair with 39 in it look like the answer.
+[false, true].forEach((open) => {
+	[(b) => b.io, slow].forEach((clock, i) => {
+		it('pads that work alone, filter ' + (open ? 'open' : 'closed') +
+				(i ? ', shown late' : ''), () => {
+			const b = board(2, [{ lens: 1, open: 36, close: 39, alone: true, isOpen: open }]);
+			const bank = [[38, 39], [36, 37], [37, 38], [36, 38], [37, 39], [36, 39]];
+			return scan.run(clock(b), bank, { lenses: 2 }).then((r) => {
+				check('the pair is the one that does both', said(r) === '2:36/39', said(r));
+				check('and it is left closed', !b.f[0].isOpen);
+			});
+		});
+	});
+});
+
 [1, 2].forEach((n) => {
 	[false, true].forEach((open) => {
 		it('a closing move that shows late, ' + n + ' lens(es), filter ' +

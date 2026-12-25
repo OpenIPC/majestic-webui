@@ -475,6 +475,10 @@ group('run: it finds the pair, and only the pair');
 		check('a malformed avoid entry is ignored rather than throwing',
 			scan.pairs({ ...B10, avoid: [null, {}, { pin: 'x' }] }, {}).length > 100);
 
+		const pn = scan.pairs({ ...B10, padNow: { 10: 'a serial port', 12: '' } }, {});
+		check('a pad the chip says is busy is in no pair, named or not',
+			pn.length > 100 && pn.every((p) => ![10, 12].includes(p[0]) && ![10, 12].includes(p[1])));
+
 		group('a range limits which pads may be tried');
 		const r = scan.pairs(B10, { only: { from: 16, to: 31 } });
 		check('no pad outside the range appears',
