@@ -1841,9 +1841,14 @@
 			// reload costs as they do for every row here. renderProps() already
 			// skips the lifted keys, so only the leftovers are drawn.
 			for (const hs of treeOf().homedAt(sec)) {
-				groupHead(cols.firstElementChild, treeOf().leftoverHome(hs).label);
-				renderProps(cols.firstElementChild, hs,
-					((state.schema.properties || {})[hs] || {}).properties || {});
+				const own = ((state.schema.properties || {})[hs] || {}).properties || {};
+				const h = groupHead(cols.firstElementChild, treeOf().leftoverHome(hs).label);
+				// Every row drawn on the pin map leaves a heading over nothing.
+				if (Object.keys(own).every((k) => MAP_DOTS[hs + '.' + k])) {
+					h.hidden = true;
+					h.dataset.mapHead = '1';
+				}
+				renderProps(cols.firstElementChild, hs, own);
 			}
 			// The destinations board is the section, not a field in it. Dealt
 			// into one of two columns it gets half the card — which is the
@@ -9642,8 +9647,21 @@
 	// harder one alone.
 	const PIN_KEYS = ['irCutPin1', 'irCutPin2', 'backlightPin', 'lightSensorPin',
 		'whiteLightPin'];
+	// The lenses this camera can give a filter of their own, by number; none on
+	// a camera with one lens. Their coils are roles on the same map, under the
+	// key the configuration spells: "lens2.irCutPin1".
+	function filterLenses() {
+		return treeOf().homedAt('nightMode').filter((sec) => /^lens[1-9]$/.test(sec))
+			.map((sec) => Number(sec.slice(4))).sort((a, b) => a - b);
+	}
+	function mapKeys() {
+		return PIN_KEYS.concat(...filterLenses().map((n) =>
+			['lens' + n + '.irCutPin1', 'lens' + n + '.irCutPin2']));
+	}
+	// Where a role is kept: Day / Night's own keys are named bare.
+	const pinDot = (k) => (k.indexOf('.') < 0 ? 'nightMode.' + k : k);
 	const PIN_DOTS = {};
-	PIN_KEYS.forEach((k) => { PIN_DOTS['nightMode.' + k] = 1; });
+	PIN_KEYS.forEach((k) => { PIN_DOTS[pinDot(k)] = 1; });
 
 	// The polarity of a pad is a fact about how the board is wired, and the map
 	// is where wiring lives — so these ride the pin-map pattern too: real
@@ -9662,6 +9680,11 @@
 	((TREE && TREE.mapDriven('nightMode')) || []).forEach((k) => {
 		MAP_DOTS['nightMode.' + k] = 1;
 	});
+	for (let n = 1; n <= 9; n++) {
+		((TREE && TREE.mapDriven('lens' + n)) || []).forEach((k) => {
+			MAP_DOTS['lens' + n + '.' + k] = 1;
+		});
+	}
 	// Angles the schema marks as lines of twilight (x-twilight) are drawn on
 	// the strip sun-panel.js mounts rather than as bare sliders, and render
 	// hidden the way the pins do. Only where the strip can actually be drawn:
@@ -9680,14 +9703,14 @@
 	}
 
 	function pinField(key) {
-		return state.fields.filter((f) => f.dot === 'nightMode.' + key)[0];
+		const dot = pinDot(key);
+		return state.fields.filter((f) => f.dot === dot)[0];
 	}
 
 	// The finds of a hunt over several lenses, staged in the fields they belong
 	// to: Day / Night's own where one pair moves every lens, each lens's
-	// otherwise. Answers what to say about it. The lens rows are drawn on this
-	// page only where the camera offers them, and a find with no field to go in
-	// is said, never dropped.
+	// otherwise. Answers what to say about it. A find with no field to go in is
+	// said, never dropped.
 	function stageLenses(finds, count, map) {
 		const S = window.MajesticIrcutScan;
 		const out = S.assign(finds, count, state.config);
@@ -9704,9 +9727,9 @@
 				else f.setValue(v === null ? '' : String(v));
 			});
 		});
-		if (map && out.nightMode) {
+		if (map) {
 			const a = {};
-			PIN_KEYS.forEach((k) => {
+			mapKeys().forEach((k) => {
 				const f = pinField(k), v = f ? f.getValue() : null;
 				if (isNumish(v)) a[k] = Number(v);
 			});
@@ -9718,9 +9741,8 @@
 			? 'This page has no field for ' + lost.map((s) =>
 				s.replace(/^lens/, 'lens ')).join(' and ') +
 				', so its pins were not filled in.'
-			: 'The pins are filled in ' + (out.nightMode && out.nightMode.irCutPin1 !== null
-				? 'above' : 'under each lens on this page') +
-				' and <b>nothing is saved yet</b>. Press Save to keep them.';
+			: 'The pins are filled in above and <b>nothing is saved yet</b>. ' +
+				'Press Save to keep them.';
 	}
 
 	// A one-pin filter's polarity, from the pin hunt's measurement, staged in
@@ -10166,7 +10188,7 @@
 	// The map reports; this writes what it reports into the real fields, so the
 	// save bar appears exactly as it would have for a typed number.
 	function pushAssign(a) {
-		PIN_KEYS.forEach((k) => {
+		mapKeys().forEach((k) => {
 			const f = pinField(k);
 			if (f) f.setValue(a[k] === undefined ? '' : String(a[k]));
 		});
@@ -10199,7 +10221,7 @@
 	// this sentence is being read by someone who does not.
 	function roleName(key) {
 		const m = window.MajesticIrcutMap;
-		const r = m && m.ROLES && m.ROLES.filter((x) => x.key === key)[0];
+		const r = m && m.rolesFor && m.rolesFor(filterLenses()).filter((x) => x.key === key)[0];
 		return r ? r.label : '';
 	}
 
@@ -10211,7 +10233,7 @@
 	// is not a name.
 	function fieldName(f) {
 		const key = f.dot.slice(f.dot.lastIndexOf('.') + 1);
-		const role = f.dot.indexOf('nightMode.') === 0 ? roleName(key) : '';
+		const role = f.dot.indexOf('nightMode.') === 0 ? roleName(key) : roleName(f.dot);
 		return role || f.named || (f.schema && f.schema.title) || titleCase(key);
 	}
 
@@ -10241,7 +10263,7 @@
 	// a map edit, a save, a per-row reset and the scan's proposal alike (#273).
 	function fieldAssign() {
 		const a = {};
-		PIN_KEYS.forEach((k) => {
+		mapKeys().forEach((k) => {
 			const f = pinField(k);
 			a[k] = f ? String(f.getValue()) : '';
 		});
@@ -10264,8 +10286,8 @@
 
 	function currentAssign() {
 		const a = {};
-		PIN_KEYS.forEach((k) => {
-			const v = getDotted(state.config, 'nightMode.' + k);
+		mapKeys().forEach((k) => {
+			const v = getDotted(state.config, pinDot(k));
 			if (isNumish(v)) a[k] = Number(v);
 		});
 		return a;
@@ -11186,6 +11208,7 @@
 				const f = state.fields.filter((x) => x.dot === d)[0];
 				if (f) f.p.hidden = false;
 			});
+			document.querySelectorAll('[data-map-head]').forEach((h) => { h.hidden = false; });
 			layoutCols();
 			return;
 		}
@@ -11220,6 +11243,7 @@
 		const map = window.MajesticIrcutMap.mount(host, {
 			info: info,
 			assign: currentAssign(),
+			lenses: filterLenses(),
 			// Whether a channel is driving the lamp, which decides that its pad
 			// is nobody's to pick. The map cannot work this out — it holds no
 			// configuration — and the fact lives in one key, so it is passed
@@ -11391,11 +11415,63 @@
 			};
 		}
 
+		// One filter, one row, on a camera whose lenses can each have one: both
+		// its pins on the line that says whose it is. `r` is the opening role.
+		function filterRow(r, a) {
+			const other = r.key.replace('irCutPin1', 'irCutPin2');
+			const has = (k) => a[k] !== undefined;
+			const set = has(r.key) || has(other);
+			const polF = pinField(r.polarity.invert);
+			const stored = polF && toBool(polF.getValue());
+			// The pair every lens shares is worth a line only where there is one:
+			// on a camera wired lens by lens it would read as something missing.
+			if (!r.lens && !set && !stored) return;
+			const shared = r.lens && !set && has('irCutPin1');
+			const drawn = [r.key, other].filter(has).every((k) => map.has(a[k]));
+			const row = el('button', 'mj-ircut-role' +
+				(set && drawn ? '' : ' mj-ircut-role-unset'));
+			row.type = 'button';
+			const dot = el('span', 'mj-ircut-rdot');
+			dot.style.background = set ? r.color : '';
+			row.appendChild(dot);
+			const t = el('span', 'mj-ircut-rtext');
+			const l = el('b');
+			l.textContent = r.lens ? 'Lens ' + r.lens + ' filter' : 'Filter of every lens';
+			t.appendChild(l);
+			const h = el('em');
+			h.textContent = !drawn ? 'not a pin on this processor'
+				: has(other) && !has(r.key) ? 'the pin that opens it is missing'
+					: shared ? 'moves with the filter of every lens'
+						: 'IR-cut, out of the way at night';
+			t.appendChild(h);
+			row.appendChild(t);
+			// The polarity matters on one pin only, and shows beside two while it
+			// is stored, or nothing on the page could clear it.
+			if (polF && ((has(r.key) && !has(other)) || stored)) {
+				row.appendChild(polarityChip(r.polarity, has(other)
+					? 'Not in use while both coils are wired.' : ''));
+			}
+			const pin = el('span', 'mj-ircut-rpin');
+			pin.textContent = !set ? (shared ? 'shared' : 'not set')
+				: [has(r.key) ? 'opens ' + a[r.key] : '', has(other) ? 'closes ' + a[other] : '']
+					.filter(Boolean).join(' \u00b7 ');
+			row.appendChild(pin);
+			row.addEventListener('click', () => {
+				const k = [r.key, other].filter((x) => has(x) && map.has(a[x]))[0];
+				if (k) map.select(a[k]);
+			});
+			list.appendChild(row);
+		}
+
 		function paintRoles() {
 			syncTestBtn();
 			const a = map.get();
 			list.innerHTML = '';
 			map.roles.forEach((r) => {
+				if (r.lens !== undefined) {
+					if (r.way === 'opens') filterRow(r, a);
+					return;
+				}
 				const row = el('button', 'mj-ircut-role');
 				row.type = 'button';
 				// A dimmable lamp is connected, and was reported as "not set"

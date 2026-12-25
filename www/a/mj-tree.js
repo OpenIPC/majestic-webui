@@ -67,7 +67,8 @@
 
 	// A lens's own IR-cut pins, on a camera with several lenses. The filter is
 	// one subject to whoever looks for it, wherever its pins are written, so
-	// these sections have no leaf: Day / Night draws them, a heading a lens.
+	// these sections have no leaf: Day / Night draws them, the pins on its map and
+	// anything else under a heading a lens.
 	const LENS = /^lens([1-9])$/;
 	const LENS_HOME = (sec) => {
 		const m = LENS.exec(sec);
@@ -531,7 +532,10 @@
 			'whiteLightPin', 'irCutSingleInvert', 'backlightInvert',
 			'lightSensorInvert', 'whiteLightInvert'],
 	};
-	function mapDriven(section) { return SECTION_MAP_DRIVEN[section] || []; }
+	const LENS_MAP_DRIVEN = ['irCutPin1', 'irCutPin2', 'irCutSingleInvert'];
+	function mapDriven(section) {
+		return SECTION_MAP_DRIVEN[section] || (LENS.test(section) ? LENS_MAP_DRIVEN : []);
+	}
 
 	const api = { build, RENDERABLE, sectionGroups, mapDriven };
 	if (typeof module === 'object' && module.exports) module.exports = api;

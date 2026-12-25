@@ -624,6 +624,26 @@ group('the filter pins of each lens are drawn on Day / Night');
 		t.leftoverHome('lens2').label === 'IR-cut filter of lens 2');
 	check('and on no page of its own', leaves(t).indexOf('lens1') < 0);
 	check('a bookmark can tell where it went', t.guest('lens1') && !t.guest('image'));
+
+	// The rows are hidden because the map has them: a role under another
+	// spelling would leave a lens's pins editable nowhere.
+	const MAP = require(path.join(__dirname, '..', 'www', 'a', 'ircut-map.js'));
+	const roles = MAP.rolesFor([1, 2]);
+	const coil = (k) => roles.filter(r => r.key === k)[0];
+	const need = [1, 2].reduce((acc, n) =>
+		acc.concat(TREE.mapDriven('lens' + n).map(k => 'lens' + n + '.' + k)), []);
+	const have = roles.reduce((acc, r) =>
+		acc.concat([r.key], r.polarity ? [r.polarity.invert] : []), []);
+	check('every hidden lens key is on the map', need.length === 6 &&
+		need.every(k => have.indexOf(k) >= 0), need.filter(k => have.indexOf(k) < 0).join());
+	check('Day / Night\'s own are still there', MAP.ROLES.every(r => !!coil(r.key)));
+	check('one lens has the plain list', MAP.rolesFor([]) === MAP.ROLES);
+	const sh = (x, y) => MAP.shares(coil(x), coil(y));
+	check('two lenses may name one pad for the same coil',
+		sh('lens1.irCutPin1', 'lens2.irCutPin1'));
+	check('not for opposite coils, one lens\'s two, nor a lamp',
+		!sh('lens1.irCutPin1', 'lens2.irCutPin2') && !sh('lens1.irCutPin1', 'lens1.irCutPin2') &&
+		!sh('lens1.irCutPin1', 'backlightPin') && !sh('irCutPin1', 'lens1.irCutPin1'));
 	everyKeyOnce('with lenses', t, s);
 	// Beside "lenses", a section of another board that is nobody's filter.
 	const o = lensed(['lenses']);

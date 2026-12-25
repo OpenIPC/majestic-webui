@@ -112,8 +112,37 @@
 		{ key: 'whiteLightPin', label: 'White light', hint: 'a white lamp beside the night illuminator', color: '#c2417a',
 			polarity: { invert: 'whiteLightInvert', on: 'lamp on = HIGH', off: 'lamp on = LOW' } },
 	];
-	const byKey = {};
-	ROLES.forEach((r) => { byKey[r.key] = r; });
+
+	// The same list for a camera whose lenses can have a filter each. `lenses`
+	// is their numbers. The coils become one pair for every lens and one pair a
+	// lens, keyed as the configuration spells them; `lens` is whose pair it is
+	// (0: every lens's) and `way` which coil. A pair has one colour, because a
+	// lens's filter is one thing in the list beside the map.
+	const LENS_COLORS = ['#0d9488', '#8f7a12', '#5f7d95', '#a3483f'];
+	function rolesFor(lenses) {
+		if (!lenses || !lenses.length) return ROLES;
+		const pair = (n, color) => ROLES.slice(0, 2).map((r, i) => {
+			const sec = n ? 'lens' + n + '.' : '';
+			return {
+				key: sec + r.key, lens: n, way: i ? 'closes' : 'opens', color: color,
+				label: (n ? 'Lens ' + n + ' filter' : 'Filter of every lens') +
+					(i ? ', closing coil' : ', opening coil'),
+				hint: r.hint,
+				polarity: r.polarity && Object.assign({}, r.polarity,
+					{ invert: sec + r.polarity.invert }),
+			};
+		});
+		return lenses.reduce((out, n, i) =>
+			out.concat(pair(n, LENS_COLORS[i % LENS_COLORS.length])),
+			pair(0, ROLES[0].color)).concat(ROLES.slice(2));
+	}
+
+	// Whether one pad may hold both roles: the same coil of two lenses. Two
+	// filters on one pair, or on three wires with one in common, name the pad
+	// once a lens. Everything else is one role a pad.
+	function shares(a, b) {
+		return !!(a && b && a.lens && b.lens && a.lens !== b.lens && a.way === b.way);
+	}
 
 	function el(tag, cls) {
 		const e = document.createElement(tag);
@@ -128,6 +157,9 @@
 		let info = opts.info || { banks: [] };
 		const geo = geometry(info.banks);
 		let assign = Object.assign({}, opts.assign || {});
+		const roles = rolesFor(opts.lenses);
+		const byKey = {};
+		roles.forEach((r) => { byKey[r.key] = r; });
 		let sel = null;
 		let sweeping = null; /* {a, b} while a pair is being driven */
 
@@ -154,9 +186,9 @@
 		const owned = {};
 		(info.assigned || []).forEach((a) => {
 			if (FOREIGN[a.role]) owned[a.pin] = FOREIGN[a.role];
-			// One lens's own filter is wired in that lens's fields, below the
-			// map: no role here draws it, so without this its pads read free.
-			if (a.lens && !info.assigned.some((x) => x.pin === a.pin && !x.lens))
+			// A lens this map has no role for: without this its pads read free.
+			if (a.lens && !byKey['lens' + a.lens + '.irCutPin1'] &&
+					!info.assigned.some((x) => x.pin === a.pin && !x.lens))
 				owned[a.pin] = 'used by the IR-cut filter of lens ' + a.lens;
 			// A DIMMABLE lamp is configured as a PWM channel, and the pad that
 			// channel takes over is the SoC's, named in no field on this page.
@@ -238,21 +270,21 @@
 		chip.appendChild(pop);
 		wrap.appendChild(chip);
 
-		function roleOf(pin) {
-			const k = Object.keys(assign).filter((r) => assign[r] === pin)[0];
-			return k || null;
+		function rolesOf(pin) {
+			return roles.map((r) => r.key).filter((k) => assign[k] === pin);
 		}
 
 		function setRole(pin, key) {
 			if (key === null) {
-				const had = roleOf(pin);
-				if (had) delete assign[had];
+				rolesOf(pin).forEach((k) => { delete assign[k]; });
 			} else {
-				// One pad per role and one role per pad: assigning a role that
-				// already lives somewhere MOVES it rather than duplicating it.
+				// One pad per role and one role per pad (but for shares()):
+				// assigning a role that already lives somewhere MOVES it rather
+				// than duplicating it.
 				delete assign[key];
-				const had = roleOf(pin);
-				if (had) delete assign[had];
+				rolesOf(pin).forEach((k) => {
+					if (!shares(byKey[k], byKey[key])) delete assign[k];
+				});
 				assign[key] = pin;
 			}
 			sel = null;
@@ -281,7 +313,7 @@
 			x.addEventListener('click', close);
 			head.appendChild(x);
 			pop.appendChild(head);
-			ROLES.forEach((r) => {
+			roles.forEach((r) => {
 				const b = el('button', 'mj-pinmap-role');
 				b.type = 'button';
 				const dot = el('span', 'mj-pinmap-dot');
@@ -352,7 +384,7 @@
 		function paint() {
 			geo.pads.forEach((p) => {
 				const b = padEls[p.pin];
-				const role = roleOf(p.pin);
+				const held = rolesOf(p.pin), role = held[0];
 				b.className = 'mj-pin';
 				b.style.background = '';
 				b.style.borderColor = '';
@@ -367,7 +399,8 @@
 					b.classList.add('mj-pin-on');
 					b.style.background = byKey[role].color;
 					b.style.borderColor = byKey[role].color;
-					b.title = 'Pin ' + p.pin + ' — ' + byKey[role].label;
+					b.title = 'Pin ' + p.pin + ' — ' +
+						held.map((k) => byKey[k].label).join('; ');
 					// Showing the role does not grant the pad back. A line the
 					// kernel hands to a driver stays refused even when the
 					// config points a role at it, or the picker would let a
@@ -425,7 +458,7 @@
 
 		return {
 			el: wrap,
-			roles: ROLES,
+			roles: roles,
 			// Whether a pin is on this chip at all, so callers can tell a pad
 			// apart from a number that merely appears in the config.
 			has: (pin) => geo.pads.some((x) => x.pin === pin),
@@ -466,7 +499,8 @@
 		};
 	}
 
-	const api = { geometry: geometry, mount: mount, ROLES: ROLES };
+	const api = { geometry: geometry, mount: mount, ROLES: ROLES,
+		rolesFor: rolesFor, shares: shares };
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticIrcutMap = api;
 })();
