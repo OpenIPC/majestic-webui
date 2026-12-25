@@ -219,6 +219,7 @@ has_cap focus && boot_motor_af=true || boot_motor_af=false
 <script src="/a/ircut-map.js" defer></script>
 <script src="/a/ircut-pads.js" defer></script>
 <script src="/a/ircut-scan.js" defer></script>
+<script src="/a/lens-eye.js" defer></script>
 <script src="/a/pin-sweep.js" defer></script>
 <script src="/a/pin-hunt.js" defer></script>
 <%

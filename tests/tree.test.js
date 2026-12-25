@@ -603,4 +603,55 @@ group('a decimal key is on a leaf, so search can find it');
 	everyKeyOnce('with a number key', t, s);
 }
 
+group('the filter pins of each lens are drawn on Day / Night');
+
+// A camera with several lenses declares a section a lens. A leaf each would
+// split one subject over the rail; no leaf at all would lose the pins.
+{
+	const lensed = (extra) => {
+		const s = clone(SCHEMA);
+		const pin = { type: 'integer', title: 'Pin' };
+		['lens1', 'lens2'].concat(extra || []).forEach((id) => {
+			s.properties[id] = { type: 'object', properties: {
+				irCutPin1: clone(pin), irCutPin2: clone(pin) } };
+			s['x-groups'].find(g => g.sections.includes('nightMode')).sections.push(id);
+		});
+		return s;
+	};
+	const s = lensed(), t = build(s);
+	check('on Day / Night', leafOf(t, 'lens2.irCutPin1').join() === 'nightMode');
+	check('under a heading that names the lens',
+		t.leftoverHome('lens2').label === 'IR-cut filter of lens 2');
+	check('and on no page of its own', leaves(t).indexOf('lens1') < 0);
+	check('a bookmark can tell where it went', t.guest('lens1') && !t.guest('image'));
+
+	// The rows are hidden because the map has them: a role under another
+	// spelling would leave a lens's pins editable nowhere.
+	const MAP = require(path.join(__dirname, '..', 'www', 'a', 'ircut-map.js'));
+	const roles = MAP.rolesFor([1, 2]);
+	const coil = (k) => roles.filter(r => r.key === k)[0];
+	const need = [1, 2].reduce((acc, n) =>
+		acc.concat(TREE.mapDriven('lens' + n).map(k => 'lens' + n + '.' + k)), []);
+	const have = roles.reduce((acc, r) =>
+		acc.concat([r.key], r.polarity ? [r.polarity.invert] : []), []);
+	check('every hidden lens key is on the map', need.length === 6 &&
+		need.every(k => have.indexOf(k) >= 0), need.filter(k => have.indexOf(k) < 0).join());
+	check('Day / Night\'s own are still there', MAP.ROLES.every(r => !!coil(r.key)));
+	check('one lens has the plain list', MAP.rolesFor([]) === MAP.ROLES);
+	const sh = (x, y) => MAP.shares(coil(x), coil(y));
+	check('two lenses may name one pad for the same coil',
+		sh('lens1.irCutPin1', 'lens2.irCutPin1'));
+	check('not for opposite coils, one lens\'s two, nor a lamp',
+		!sh('lens1.irCutPin1', 'lens2.irCutPin2') && !sh('lens1.irCutPin1', 'lens1.irCutPin2') &&
+		!sh('lens1.irCutPin1', 'backlightPin') && !sh('irCutPin1', 'lens1.irCutPin1'));
+	everyKeyOnce('with lenses', t, s);
+	// Beside "lenses", a section of another board that is nobody's filter.
+	const o = lensed(['lenses']);
+	check('a section merely named alike keeps its page',
+		leaves(build(o)).indexOf('lenses') >= 0);
+	const bare = lensed();
+	delete bare.properties.nightMode;
+	everyKeyOnce('with no Day / Night to go to', build(bare), bare);
+}
+
 done();

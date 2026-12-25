@@ -8203,6 +8203,30 @@ dialog.mj-modal::backdrop {
 	margin-bottom: 1rem;
 }
 
+/* What the filter hunt is looking at, on a camera with several lenses. */
+.mj-lens-eyes {
+	display: flex;
+	flex-wrap: wrap;
+	gap: .75rem;
+	margin-bottom: .5rem;
+}
+.mj-lens-eyes figure {
+	margin: 0;
+	width: 10rem;
+	font-size: .75rem;
+}
+.mj-lens-eyes video,
+.mj-lens-eyes canvas {
+	display: block;
+	width: 100%;
+	aspect-ratio: 16 / 9;
+	object-fit: contain;
+	background: #000;
+}
+.mj-lens-eyes [hidden] {
+	display: none;
+}
+
 .mj-ircut-scan {
 	margin-top: 0.75rem;
 	padding: 0.85rem 1rem 1rem;

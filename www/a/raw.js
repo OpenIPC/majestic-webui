@@ -79,7 +79,8 @@
 	}
 
 	/* Which glass? moves the IR-cut filter, so it is offered only where there
-	 * is a filter this camera drives: both pads configured and not parked. The
+	 * is a filter this camera drives: both pads configured, for the camera or for
+	 * one of its lenses, and not parked. The
 	 * configuration leaves out a pad nobody set, which is what makes absent
 	 * mean "not wired" rather than "not answered". Asked at load, with the same
 	 * deadline the focus probes have, and a camera that does not answer simply
@@ -88,13 +89,16 @@
 		apiFetch('/api/v1/config.json', { credentials: 'same-origin' })
 			.then(function (r) { return r.ok ? r.json() : null; })
 			.then(function (c) {
-				const n = c && c.nightMode;
+				const n = (c && c.nightMode) || {};
+				const paired = function (s) {
+					return !!s && Number.isInteger(s.irCutPin1) &&
+						Number.isInteger(s.irCutPin2);
+				};
 				/* Parked in all three spellings ircut-check.js reads as off: an
 				 * unquoted `off` in a hand-edited file arrives as false. */
-				const parked = n && (n.irCut === 'off' || n.irCut === false ||
-					n.irCut === 'false');
-				return !!n && Number.isInteger(n.irCutPin1) &&
-					Number.isInteger(n.irCutPin2) && !parked;
+				const parked = n.irCut === 'off' || n.irCut === false ||
+					n.irCut === 'false';
+				return !parked && !!c && [n, c.lens1, c.lens2, c.lens3, c.lens4].some(paired);
 			}, function () { return false; }),
 		new Promise(function (resolve) { setTimeout(function () { resolve(false); }, 4000); }),
 	]);
