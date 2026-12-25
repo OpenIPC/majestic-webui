@@ -324,7 +324,11 @@ pad, or `motor` (`/usr/bin/motor`; profile in
 `ptz_profile`, legacy `ptz` as fallback). **Unset means no PTZ**, exactly like
 `none`, so a legacy-configured camera must `fw_setenv ptz_control <method>` once.
 `gpio` and `motor` are stepped eight-way pads speaking `j/ptz.cgi?h=&v=`
-(validated as small signed ints); `pelco` covers both serial variants — four
+(validated as small signed ints). For `gpio`, `ptz_step` multiplies the steps of
+each press and `ptz_step_delay` sets the milliseconds per micro-step (1..99
+each; unset = 1 and 10). One request moves for about 5 s at most, both axes
+together, and a longer one is shortened: 312 steps at 1 ms, 31 at 10 ms.
+`pelco` covers both serial variants — four
 directions, zoom and focus, each a fixed timed pulse — speaking
 `j/ptz.cgi?act=<verb>` against a **closed whitelist**, because the verb becomes a
 frame on a wire and must never pass through raw. `ptz_caps` narrows the pad to

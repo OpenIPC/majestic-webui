@@ -90,9 +90,9 @@ for param in $(echo "$QUERY_STRING" | tr '&' ' '); do
 done
 
 # Small signed integers only — these become argv of a binary that drives
-# hardware. The pad sends ±5; ±99 leaves room for a coarser caller without
-# letting one request command a four-digit sweep. Anything else is a step of
-# zero, same as j/time.cgi's pattern.
+# hardware. The pad sends ±5; ±99 leaves room for a coarser caller. ptz_step
+# can multiply that, so the gpio branch below also limits how long one move
+# runs. Anything else is a step of zero, same as j/time.cgi's pattern.
 echo "$HORIZONTAL" | grep -qE '^-?[0-9]{1,2}$' || HORIZONTAL=0
 echo "$VERTICAL" | grep -qE '^-?[0-9]{1,2}$' || VERTICAL=0
 echo "$DURATION_MS" | grep -qE '^[0-9]{1,5}$' || DURATION_MS=""
@@ -369,7 +369,37 @@ has_cap pan || HORIZONTAL=0
 has_cap tilt || VERTICAL=0
 
 if [ "$gpio_ok" = 1 ]; then
-	gpio-motors "$HORIZONTAL" "$VERTICAL" 10
+	# How far and how fast a press moves is a property of the gearbox: the pad's
+	# five steps at 10 ms barely turn a high-reduction head. ptz_step multiplies
+	# the steps asked for, ptz_step_delay is the milliseconds per micro-step.
+	step=$(fw_printenv -n ptz_step 2>/dev/null)
+	case "$step" in [1-9]|[1-9][0-9]) ;; *) step=1 ;; esac
+	delay=$(fw_printenv -n ptz_step_delay 2>/dev/null)
+	case "$delay" in [1-9]|[1-9][0-9]) ;; *) delay=10 ;; esac
+	# Shell arithmetic reads a leading zero as octal and stops at 08.
+	HORIZONTAL=$(echo "$HORIZONTAL" | sed 's/^\(-\{0,1\}\)0\([0-9]\)/\1\2/')
+	VERTICAL=$(echo "$VERTICAL" | sed 's/^\(-\{0,1\}\)0\([0-9]\)/\1\2/')
+	HORIZONTAL=$((HORIZONTAL * step))
+	VERTICAL=$((VERTICAL * step))
+	# The pad gives up on a request after 8 s and accepts the next press, and a
+	# second gpio-motors on top of a running one can hang GPIO until a reboot
+	# (OpenIPC/firmware#3350). So a move gets 5 s, pan and tilt together, and a
+	# longer one is shortened on both axes. A step is eight micro-steps. Each
+	# takes longer than its delay: about half a millisecond more, and where the
+	# kernel's timer is one 10 ms tick, a delay of 3 or more ends on the tick
+	# after it.
+	if [ "$delay" -lt 3 ]; then
+		micro=$((delay + 1))
+	else
+		micro=$(((delay / 10 + 1) * 10))
+	fi
+	most=$((5000 / (8 * micro)))
+	total=$((${HORIZONTAL#-} + ${VERTICAL#-}))
+	if [ "$total" -gt "$most" ]; then
+		HORIZONTAL=$((HORIZONTAL * most / total))
+		VERTICAL=$((VERTICAL * most / total))
+	fi
+	gpio-motors "$HORIZONTAL" "$VERTICAL" "$delay"
 	exit $?
 fi
 
