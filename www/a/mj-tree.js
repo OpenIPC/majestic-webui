@@ -498,7 +498,12 @@
 		// in it holds a value or an unsaved edit, so nothing in force is ever
 		// out of sight. Folded groups go last, since a fold is one block.
 		isp: [
-			{ id: 'mode', label: '', keys: ['aeMode', 'aeCompensation', 'slowShutter'] },
+			{ id: 'mode', label: '', keys: ['aeMode', 'slowShutter'] },
+			// Out of the fold, being the plainest exposure control there is;
+			// manual exposure ignores it.
+			{ id: 'compensation', label: 'Brightness', note: 'in automatic mode',
+				activeWhen: { field: 'aeMode', equals: 'auto' },
+				keys: ['aeCompensation'] },
 			// Not "Picture": that is the name of the page this card is on.
 			{ id: 'picture', label: 'Clarity', keys: ['dehaze'] },
 			{ id: 'exposure', label: 'Exposure and gain', fold: 'More exposure settings',
