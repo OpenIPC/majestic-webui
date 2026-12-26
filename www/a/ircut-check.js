@@ -131,8 +131,8 @@
 	// What the camera accepts, declared in majestic's schema but NOT enforced
 	// on the path a hand-edited majestic.yaml takes.
 	const RANGES = {
-		autoNightGain: [1, 64],
-		autoDayGain: [1, 16],
+		autoNightGain: [1, 256],
+		autoDayGain: [1, 128],
 	};
 	// Consecutive open-looking frames before the picture is allowed to say
 	// anything. The dashboard samples every 5s, so this is ~20s of agreement —
