@@ -240,6 +240,10 @@
 		return (mp >= 10 ? mp.toFixed(0) : mp.toFixed(1)) + ' MP';
 	}
 	function resLabel(w, h) { return resName(w, h) + ' · ' + w + '×' + h + ' · ' + resAR(w, h); }
+	// The width the camera sizes overlays by: the frame's own, but never more
+	// than a 16:9 frame of the same height has, so that a line is not twice as
+	// tall in two lenses' joined picture.
+	function osdScaleWidth(w, h) { return h ? Math.min(w, h * 16 / 9) : w; }
 	function parseWH(s) {
 		const m = /^\s*(\d+)\s*x\s*(\d+)\s*$/i.exec(String(s == null ? '' : s));
 		return m ? { w: +m[1], h: +m[2] } : null;
@@ -7763,7 +7767,7 @@
 		// because only the top edge of its box touched its text.
 		function em(p) {
 			const size = parseFloat(held.size ? held.size.getValue() : '1') || 1;
-			return Math.max(6, p.w / EM_DIVISOR * size);
+			return Math.max(6, osdScaleWidth(p.w, p.h) / EM_DIVISOR * size);
 		}
 
 		// The box the overlay occupies on screen, for the arithmetic below.
@@ -7806,7 +7810,7 @@
 		function logoBox(p) {
 			const lg = hooks.logo && hooks.logo();
 			if (!lg || !lg.w || !lg.h || !lg.ref || !p || !p.w) return null;
-			const k = p.w / lg.ref;
+			const k = osdScaleWidth(p.w, p.h) / lg.ref;
 			return { w: Math.max(2, lg.w * k), h: Math.max(2, lg.h * k) };
 		}
 
@@ -8632,7 +8636,7 @@
 		// operator sized it against, so that is what is reported.
 		function refWidth() {
 			const f = preview && preview.frame && preview.frame();
-			return f && f.w ? f.w : 1920;
+			return f && f.w ? Math.floor(osdScaleWidth(f.w, f.h)) : 1920;
 		}
 
 		function upload(q) {
