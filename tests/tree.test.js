@@ -474,6 +474,11 @@ group('ISP: the Live leaf headings name lifted keys, once each');
 	const s = clone(SCHEMA);
 	Object.assign(s.properties.isp.properties, JSON.parse(fs.readFileSync(
 		path.join(__dirname, 'fixtures', 'schema-isp-exposure.json'), 'utf8')));
+	// Exposure compensation, as Novatek declares it.
+	s.properties.isp.properties.aeCompensation = {
+		type: 'number', title: 'Exposure compensation', minimum: -4, maximum: 4,
+		'x-unit': 'EV', 'x-step': 0.1, 'x-reload': 'live', 'x-live': true,
+	};
 	const ISP = s.properties.isp.properties;
 	const groups = TREE.sectionGroups('isp');
 	const t = build(s);
