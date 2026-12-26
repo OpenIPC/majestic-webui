@@ -411,7 +411,7 @@
 			// It reads better here too: what night looks like is a plainer
 			// question than what the thresholds are, and Colorless night mode is
 			// asked for far more often than any number below it.
-			{ id: 'picture', label: 'Night picture', keys: ['colorToGray', 'colorNight', 'overrideDrc'] },
+			{ id: 'picture', label: 'Night picture', keys: ['colorToGray', 'colorNight', 'overrideDrc', 'overrideAeCompensation'] },
 			// What is left to the lamp once its own control is above: the
 			// channel, rate, duty, curve and highlight backoff of a dimmable
 			// one, on a build that has them. On one that has not, the heading
@@ -499,6 +499,11 @@
 		// out of sight. Folded groups go last, since a fold is one block.
 		isp: [
 			{ id: 'mode', label: '', keys: ['aeMode', 'slowShutter'] },
+			// Out of the fold, being the plainest exposure control there is;
+			// manual exposure ignores it.
+			{ id: 'compensation', label: 'Brightness', note: 'in automatic mode',
+				activeWhen: { field: 'aeMode', equals: 'auto' },
+				keys: ['aeCompensation'] },
 			// Not "Picture": that is the name of the page this card is on.
 			{ id: 'picture', label: 'Clarity', keys: ['dehaze'] },
 			{ id: 'exposure', label: 'Exposure and gain', fold: 'More exposure settings',

@@ -410,7 +410,11 @@ group('a group whose sections this build does not have disappears');
 // hold still.
 group('Day / Night: every setting is in a heading or on the pin map');
 {
-	const NM = SCHEMA.properties.nightMode.properties;
+	// With the night exposure compensation Novatek declares.
+	const NM = Object.assign({}, SCHEMA.properties.nightMode.properties, {
+		overrideAeCompensation: { type: 'number', minimum: -4, maximum: 4,
+			title: 'Exposure compensation in night mode', 'x-unit': 'EV' },
+	});
 	const groups = TREE.sectionGroups('nightMode');
 	const onMap = TREE.mapDriven('nightMode');
 
@@ -433,6 +437,8 @@ group('Day / Night: every setting is in a heading or on the pin map');
 	check('every pin-map role and its polarity are map-driven', !offMap.length,
 		'not hidden: ' + offMap.join(', '));
 
+	check('night exposure compensation is under Night picture',
+		groups.find(g => g.id === 'picture').keys.includes('overrideAeCompensation'));
 	const known = new Set(placed.concat(onMap));
 	const orphans = Object.keys(NM).filter(k => !known.has(k));
 	check('every key in the shipped schema is accounted for', !orphans.length,
@@ -474,6 +480,11 @@ group('ISP: the Live leaf headings name lifted keys, once each');
 	const s = clone(SCHEMA);
 	Object.assign(s.properties.isp.properties, JSON.parse(fs.readFileSync(
 		path.join(__dirname, 'fixtures', 'schema-isp-exposure.json'), 'utf8')));
+	// Exposure compensation, as Novatek declares it.
+	s.properties.isp.properties.aeCompensation = {
+		type: 'number', title: 'Exposure compensation', minimum: -4, maximum: 4,
+		'x-unit': 'EV', 'x-step': 0.1, 'x-reload': 'live', 'x-live': true,
+	};
 	const ISP = s.properties.isp.properties;
 	const groups = TREE.sectionGroups('isp');
 	const t = build(s);
