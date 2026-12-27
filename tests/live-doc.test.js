@@ -27,6 +27,7 @@ const code = [
 	slice('\tfunction setDotted(obj, dot, val) {'),
 	slice('\tfunction toBool(v) {'),
 	slice('\tfunction liveValue(f) {'),
+	SRC.match(/\tconst nightLive = .*;\n/)[0],
 	slice('\tfunction liveDefault(f) {'),
 	slice('\tfunction liveStock(f) {'),
 	slice('\tfunction liveSaved(f) {'),
@@ -127,6 +128,32 @@ group('hold to compare leaves the orientation where it is');
 	check('a picture knob goes to stock', d.image.luminance === '50');
 	check('mirror stays as the camera is mounted', d.image.mirror === '1');
 	check('flip stays as the camera is mounted', d.image.flip === '1');
+}
+
+// An unset night value follows the day's, and its slider stands at 0. Sent
+// just because the page opened, it held the night at 0 on the camera.
+group('the night values go as the exposure rows do');
+{
+	const N = {
+		luminance: field('image.luminance', 'integer', '50', '50'),
+		ev: field('nightMode.overrideAeCompensation', 'number', '0', ''),
+		drc: field('nightMode.overrideDrc', 'integer', '', ''),
+		dayDrc: field('isp.drc', 'integer', '', ''),
+	};
+	N.ev.getValue = () => N.ev.moved ? N.ev.control.value : '';
+	const nst = { fields: Object.values(N), initial: {} };
+	nst.fields.forEach(f => { nst.initial[f.dot] = f.init; });
+	const M = make(nst, (f) => !!f.pushes);
+	check('untouched, they are not sent', !M.liveDocOf(M.liveValue).nightMode);
+	const stock = M.liveDocOf(M.liveStock);
+	check('hold to compare leaves unset ones unset', !stock.nightMode && !stock.isp);
+	N.ev.moved = true; N.ev.control.value = '-1'; N.drc.control.value = '90';
+	const d = M.liveDocOf(M.liveValue);
+	check('moved, they are', d.nightMode.overrideAeCompensation === '-1' &&
+		d.nightMode.overrideDrc === '90');
+	const r = M.liveDocOf(null);
+	check('a revert drops them', r.nightMode.overrideAeCompensation === '' &&
+		r.nightMode.overrideDrc === '');
 }
 
 group('nothing live, nothing to send');
