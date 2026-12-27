@@ -128,11 +128,14 @@
 	// 1x, so a night threshold of 1 is true at every gain the part can
 	// produce. Nothing above this is a judgement call — it is arithmetic.
 	const NIGHT_GAIN_FLOOR = 2;
-	// What the camera accepts, declared in majestic's schema but NOT enforced
-	// on the path a hand-edited majestic.yaml takes.
+	// The widest ranges any majestic takes, for a page that has no schema to
+	// ask: it then never faults a value the camera accepts. Where there is a
+	// schema, that camera's own ranges stand instead (opts.ranges); older
+	// builds stop at 64 and 16. None of them is enforced on the path a
+	// hand-edited majestic.yaml takes.
 	const RANGES = {
-		autoNightGain: [1, 64],
-		autoDayGain: [1, 16],
+		autoNightGain: [1, 256],
+		autoDayGain: [1, 128],
 	};
 	// Consecutive open-looking frames before the picture is allowed to say
 	// anything. The dashboard samples every 5s, so this is ~20s of agreement —
@@ -740,7 +743,8 @@
 		Object.keys(RANGES).forEach(function (key) {
 			const v = pin(nm[key]);
 			if (v === null) return;
-			const lo = RANGES[key][0], hi = RANGES[key][1];
+			const said = ((opts || {}).ranges || {})[key] || RANGES[key];
+			const lo = said[0], hi = said[1];
 			// Integers, both of them. A hand-edited 2.5 sits inside the
 			// bounds and is still not a value the form or the API would
 			// take, so bounds alone would let it through in silence — and it
@@ -1639,6 +1643,21 @@
 			(p.wait > 0 ? '; it looks again in ' + inWord(p.wait) : '') + '.';
 	}
 
+	// The two gain multiples' ranges as this camera's schema declares them, for
+	// diagnose()'s opts.ranges. A key the schema does not bound is left out.
+	function gainRanges(schema) {
+		const props = ((((schema || {}).properties || {}).nightMode || {})
+			.properties) || {};
+		const out = {};
+		Object.keys(RANGES).forEach(function (key) {
+			const p = props[key] || {};
+			if (typeof p.minimum === 'number' && typeof p.maximum === 'number') {
+				out[key] = [p.minimum, p.maximum];
+			}
+		});
+		return out;
+	}
+
 	// Whether a light sensor of this kind waits out autoNightDelay and
 	// autoDayDelay before the mode follows it, as majestic's own schema says:
 	// the delays' x-requires lists the sensor as one of the things that puts
@@ -2053,7 +2072,7 @@
 		wired: wired, wiringKey: wiringKey, settledBy: settledBy, follows: follows,
 		mode: mode, unfittedOffer: unfittedOffer,
 		motorDriven: motorDriven, motorLine: motorLine,
-		projector: projector, sensorDwell: sensorDwell, lightAdc: lightAdc,
+		projector: projector, sensorDwell: sensorDwell, gainRanges: gainRanges, lightAdc: lightAdc,
 		stats: stats, irLook: irLook, colourLook: colourLook,
 		look: look, lookAt: lookAt,
 		verdict: verdict, probe: probe, snapshot: snapshot, refusal: refusal,

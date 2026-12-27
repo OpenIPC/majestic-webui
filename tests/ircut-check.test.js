@@ -1918,6 +1918,31 @@ function runRest() {
 		check('and is named as the fraction it is, not as out of range',
 			dec && /not a whole number/.test(dec.detail), dec && dec.detail);
 
+		// The range is the camera's own where the page has its schema: a
+		// build that stops at 64 and 16 is told so, one that takes 256 and
+		// 128 is not, and without a schema only what no build takes is said.
+		const high = { lightMonitor: true, irCutPin1: 11,
+			autoNightGain: 100, autoDayGain: 80 };
+		const ranged = (nm, ranges) => ic.diagnose(nm, null, null, null, null,
+			undefined, { ranges: ranges }).filter(x => /^range-/.test(x.id));
+		const older = ranged(high, { autoNightGain: [1, 64], autoDayGain: [1, 16] });
+		check('a high gain is out of range on a camera that stops at 64 and 16',
+			older.length === 2);
+		check('and the sentence names that camera\'s own limit',
+			older.some(x => /1–64/.test(x.detail)) &&
+			older.some(x => /1–16/.test(x.detail)));
+		check('and is fine on one that takes 256 and 128',
+			!ranged(high, { autoNightGain: [1, 256], autoDayGain: [1, 128] }).length);
+		check('with no schema it is not faulted', !ranged(high).length);
+		const read = ic.gainRanges({ properties: { nightMode: { properties: {
+			autoNightGain: { minimum: 1, maximum: 64 }, autoDayGain: {} } } } });
+		check('the ranges are read from the schema, and only where it has them',
+			JSON.stringify(read) === '{"autoNightGain":[1,64]}', JSON.stringify(read));
+		check('no schema reads as no ranges',
+			JSON.stringify(ic.gainRanges(null)) === '{}');
+		check('with no schema 257x still is',
+			ranged(Object.assign({}, high, { autoNightGain: 257 })).length === 1);
+
 		// One boot must not say a value is both shadowed and in use.
 		const shadowed = ic.diagnose({ lightMonitor: true, irCutPin1: 11,
 			autoDayGain: 200 }, { night: 0, ircut: 0, src: 1 }, null)
