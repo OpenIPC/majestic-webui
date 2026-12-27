@@ -2073,8 +2073,18 @@
 	// picture they dock BESIDE it, into space the band has anyway; under it
 	// they would add a row partway through the shrink, and the picture would
 	// have to jump smaller to pay for it. Where there is no room — a phone,
-	// where the picture is already as wide as the column — they stay under it,
-	// and the picture is sized to leave them the room.
+	// where the picture is already as wide as the column — they stay under it
+	// if that leaves the picture as wide as its own bar needs, and otherwise
+	// are left behind on the page, after the spacer: with the White switch, its
+	// dimmer and the daylight sentence they are 209px of a 285px band, and the
+	// picture was a 125px box with MAIN | SUB over all of it (#827).
+	//
+	// A phone's browser hides and shows its toolbar as the page scrolls, and
+	// each time the window changes height. That is not a new window: measured
+	// as one, the picture sprang back to its full size mid-scroll. On a touch
+	// screen a change of height alone, no bigger than a toolbar, leaves the band
+	// as it was until it lets go. Not right after a change of width: a phone
+	// being turned reports heights on the way that it does not keep.
 	//
 	// Covering what scrolls under it is this design's price, so while pinned
 	// every element of the form but the band's own carries the band's height
@@ -2105,9 +2115,38 @@
 		let full = 0;
 		let resized = false;
 		let pending = false;
+		// The window the pinned band is sized for.
+		let winW = 0;
+		let winH = 0;
+		let turned = -Infinity;
+		// The height of the toggles as a column, once they have been one.
+		let column = 0;
+		const sizeUp = () => {
+			if (winW && window.innerWidth !== winW) turned = performance.now();
+			winW = window.innerWidth;
+			winH = window.innerHeight;
+		};
+		const toolbarOnly = () => touch && window.innerWidth === winW &&
+			performance.now() - turned > 1000 &&
+			Math.abs(window.innerHeight - winH) < winH * 0.25;
+		const touch = !!window.matchMedia &&
+			window.matchMedia('(pointer: coarse)').matches;
 
 		const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 		const docked = () => !!rtMount && !rtMount.hidden;
+		const behind = () => !!rtMount && rtMount.parentNode !== pin;
+		// What the toggles take of the page, their margin included, wherever
+		// they are.
+		const rtHeight = () => docked()
+			? rtMount.offsetHeight + (parseFloat(getComputedStyle(rtMount).marginTop) || 0) : 0;
+		// The band and what it left behind: the height the page keeps.
+		const whole = () => pin.offsetHeight + (behind() ? rtHeight() : 0);
+		// The picture's width below which its own bar runs off it. The bar is
+		// inset by the same amount on both sides.
+		const least = () => {
+			const bar = stage.querySelector('.mj-pv-bar');
+			return dock && bar ? dock.bare() + stage.offsetWidth - bar.clientWidth : 0;
+		};
 
 		// The size the band would have unpinned, read while it is pinned.
 		// Everything the band changed comes off for one synchronous read and
@@ -2138,7 +2177,7 @@
 				stage.classList.add('mj-live-docked');
 				rtMount.hidden = false;
 			}
-			full = pin.offsetHeight;
+			full = whole();
 			pin.className = cls;
 			stage.style.width = width;
 			stage.classList.toggle('mj-live-docked', wasDocked);
@@ -2151,8 +2190,26 @@
 		// by scrolling alone, so the toggles do not change sides partway
 		// through the shrink.
 		const decide = (room, floor) => {
-			pin.classList.toggle('mj-pin-side',
-				room - floor * 16 / 9 >= SIDE * rem() + 12);
+			const min = least();
+			const side = room - Math.max(min, floor * 16 / 9) >= SIDE * rem() + 12;
+			pin.classList.toggle('mj-pin-side', side);
+			if (!rtMount) return;
+			// Left behind they are a row, so a column is measured in place.
+			if (side && docked()) {
+				if (behind() && !column) pin.appendChild(rtMount);
+				if (!behind()) column = rtMount.offsetHeight;
+			}
+			// Under the picture they may cost it a little of the width its bar
+			// needs, not much of it. Beside it they stand in a column, which on
+			// a phone held sideways is most of the window's height.
+			const leave = docked() && (side
+				? column > winH * 0.55
+				: (floor - rtHeight()) * 16 / 9 < Math.min(room, min) * 0.85);
+			if (leave) pin.classList.remove('mj-pin-side');
+			// Moved only when the answer changes: moving a control takes the
+			// keyboard focus off it.
+			if (leave && !behind()) gap.after(rtMount);
+			else if (!leave && behind()) pin.appendChild(rtMount);
 		};
 
 		const unpin = () => {
@@ -2173,32 +2230,39 @@
 			if (s <= 0) {
 				if (pinned) unpin();
 				resized = false;
-				full = pin.offsetHeight;
+				full = whole();
 				return;
 			}
 			const room = pin.clientWidth;
 			if (!pinned) {
 				resized = false;
-				full = pin.offsetHeight;
+				full = whole();
+				sizeUp();
 				pinned = true;
 				pin.classList.add('mj-live-pinned');
-				decide(room, Math.min(full, Math.round(window.innerHeight * 0.42)));
+				decide(room, Math.min(full, Math.round(winH * 0.42)));
 			} else if (resized) {
 				resized = false;
-				remeasure();
-				decide(room, Math.min(full, Math.round(window.innerHeight * 0.42)));
+				if (!toolbarOnly()) {
+					sizeUp();
+					remeasure();
+					decide(room, Math.min(full, Math.round(winH * 0.42)));
+				}
 			}
-			const floor = Math.min(full, Math.round(window.innerHeight * 0.42));
+			const floor = Math.min(full, Math.round(winH * 0.42));
 			const side = pin.classList.contains('mj-pin-side');
-			const band = Math.max(floor, full - s);
+			// Toggles left behind took their height with them.
+			const top = full - (behind() ? rtHeight() : 0);
+			const band = Math.max(Math.min(floor, top), top - s);
 			// What of the band the picture may have: all of it beside the
-			// toggles, all but their row under them.
-			const under = !side && docked() ? pin.offsetHeight - stage.offsetHeight : 0;
+			// toggles or without them, all but their row under them, and never
+			// less than its bar needs.
+			const under = !side && !behind() ? rtHeight() : 0;
 			const beside = side && docked() ? SIDE * rem() + 12 : 0;
-			const w = Math.min(room - beside, (band - under) * 16 / 9);
+			const w = Math.min(room - beside, Math.max(least(), (band - under) * 16 / 9));
 			stage.style.width = Math.max(0, Math.floor(w)) + 'px';
 			const h = pin.offsetHeight;
-			gap.style.height = Math.max(0, full - h) + 'px';
+			gap.style.height = Math.max(0, full - whole()) + 'px';
 			// Plus the 0.5rem the band is pinned below the top, and the 0.5rem
 			// of surface it draws under itself.
 			host.style.setProperty('--mj-pin-reach', 'calc(' + h + 'px + 1rem)');
@@ -2293,6 +2357,12 @@
 
 		// What the bar needs to hold everything, the toggles included at
 		// their remembered cost.
+		const bare = () => {
+			const extras = movable();
+			const rest = [...bar.children].filter(n => !n.hidden && extras.indexOf(n) < 0);
+			return rest.reduce((w, n) => w + Math.max(n.scrollWidth, n.offsetWidth), 0) +
+				gap * Math.max(0, rest.length - 1);
+		};
 		const needed = () => {
 			const extras = movable();
 			if (!docked) cost = widthOf(extras.filter(n => !n.hidden));
@@ -2371,6 +2441,9 @@
 			// what the band would be unpinned without the frame this needs
 			// to find out by moving them.
 			fits: () => needed() <= bar.clientWidth,
+			// What the bar needs for the player's own controls, without the
+			// toggles.
+			bare,
 		};
 	}
 
