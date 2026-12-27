@@ -9294,7 +9294,8 @@
 		return { dwell: {
 			pin: IRCUT.sensorDwell(state.schema, 'lightSensorPin'),
 			adc: IRCUT.sensorDwell(state.schema, 'adcReadout'),
-		}, adcUnit: (IRCUT.lightAdc(nightCfg(), state.schema) || {}).unit };
+		}, adcUnit: (IRCUT.lightAdc(nightCfg(), state.schema) || {}).unit,
+		ranges: IRCUT.gainRanges(state.schema) };
 	}
 
 	// The settings whose value decides what the filter test measures: which pad
