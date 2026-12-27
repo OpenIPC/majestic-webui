@@ -1824,6 +1824,14 @@ mark {
 	z-index: 4;
 }
 
+/* Neither the band nor its spacer is what the browser holds the page still by.
+   The spacer's top rises as the picture shrinks, and a browser anchored to it
+   scrolled the page back up by as much, against the finger (#827). */
+.mj-live-pin,
+.mj-live-pin-gap {
+	overflow-anchor: none;
+}
+
 /* Everything that scrolls under the pinned band keeps its own z-indexes to
    itself. Bootstrap lifts a focused control inside an .input-group to z-index
    5 so its ring clears its neighbours, and against the band's 4 that drew a
