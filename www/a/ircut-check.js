@@ -128,11 +128,11 @@
 	// 1x, so a night threshold of 1 is true at every gain the part can
 	// produce. Nothing above this is a judgement call — it is arithmetic.
 	const NIGHT_GAIN_FLOOR = 2;
-	// What the camera accepts, declared in majestic's schema but NOT enforced
-	// on the path a hand-edited majestic.yaml takes. The camera's own schema
-	// is asked first (opts.ranges): builds before OpenIPC/majestic#504 stop at
-	// 64 and 16. This is for a page that has no schema, and is the widest any
-	// build takes, so such a page never faults a value the camera accepts.
+	// The widest ranges any majestic takes, for a page that has no schema to
+	// ask: it then never faults a value the camera accepts. Where there is a
+	// schema, that camera's own ranges stand instead (opts.ranges); older
+	// builds stop at 64 and 16. None of them is enforced on the path a
+	// hand-edited majestic.yaml takes.
 	const RANGES = {
 		autoNightGain: [1, 256],
 		autoDayGain: [1, 128],
