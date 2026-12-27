@@ -1063,8 +1063,15 @@
 		return f.control.value;
 	}
 
+	// The night's own exposure compensation and DRC, previewed as the isp keys
+	// are (liveDocOf).
+	const nightLive = (f) => f.dot.indexOf('nightMode.') === 0;
+
 	function liveDefault(f) {
 		const d = f.schema ? f.schema.default : undefined;
+		// Unset is a state of its own for these, and 0 is not it: the night
+		// values follow the day's, and DRC is the tuning's own.
+		if (d === undefined && (nightLive(f) || f.dot === 'isp.drc')) return '';
 		if (d === undefined) return liveValue(f);
 		return f.type === 'boolean' ? (toBool(d) ? 1 : 0) : d;
 	}
@@ -1163,7 +1170,9 @@
 	// them as combined settings (mirror and flip need each other; the four
 	// colour knobs are one call), and they have no "drop".
 	//
-	// The isp keys go in only when they have something to say. The camera
+	// The isp keys, and the two night values (nightMode.*), go in only when
+	// they have something to say. An unset night value follows the day's, and
+	// its slider stands at 0: sent untouched, it would hold the night at 0. The camera
 	// previews them through a table it reads before the config, and a key named
 	// in a document is a key that table now holds -- so sending all of them on
 	// every drag would pin the untouched ones too, and dehaze among them would
@@ -1184,7 +1193,7 @@
 		for (const f of state.fields) {
 			if (!isLive(f)) continue;
 			let v;
-			if (f.dot.indexOf('isp.') !== 0) {
+			if (f.dot.indexOf('isp.') !== 0 && !nightLive(f)) {
 				v = want ? want(f) : liveSaved(f);
 			} else if (want && !liveIsSaved(f, want)) {
 				livePreviewed.add(f.dot);
