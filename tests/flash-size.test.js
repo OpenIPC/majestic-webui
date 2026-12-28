@@ -148,6 +148,8 @@ check('rootfs_data inside rootfs inside firmware',
 check('the fixed slots with a firmware alias and no mtdparts',
 	bytes(tree([['boot', 0x40000], ['env', 0x10000], ['kernel', 0x200000], ['rootfs', 0x500000], ['firmware', 0x700000], ['rootfs_data', 0xb0000]].map(nor),
 		'console=ttyS0')) === String(8 * M));
+check('partitions that only share the names are all counted',
+	bytes(tree([['boot', 1 * M], ['firmware', 4 * M], ['kernel', 1 * M], ['rootfs', 2 * M]].map(nor), 'console=ttyS0')) === String(8 * M));
 check('firmware that was never split is counted',
 	bytes(tree([['boot', 0x40000], ['env', 0x10000], ['firmware', 0x7b0000]].map(nor), 'console=ttyS0')) === String(8 * M));
 check('no mtdparts at all: the sum', bytes(tree(strip(sixteen), 'console=ttyS0')) === String(29 * M));

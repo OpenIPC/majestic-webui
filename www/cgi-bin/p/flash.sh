@@ -97,16 +97,22 @@ flash_bytes() {
 		# with hold counted once. Numbered before kernel it holds everything
 		# the kernel split from it, rootfs_data too; numbered after, it is the
 		# alias the fixed layout has over kernel and rootfs.
-		function sum(   i, fw, k, r, inside, total) {
+		# Only when they fill it exactly: partitions that merely have these
+		# names are flash of their own.
+		function sum(   i, fw, k, r, d, inside, total) {
 			for (i = 1; i <= NR; i++) {
 				if (name[i] == "firmware" && !fw) fw = i
 				if (name[i] == "kernel" && !k) k = i
 				if (name[i] == "rootfs" && !r) r = i
+				if (name[i] == "rootfs_data" && !d) d = i
 			}
-			inside = fw && k && r && size[k] + size[r] <= size[fw]
+			if (fw && k && r) {
+				i = size[k] + size[r]
+				inside = i == size[fw] || k > fw && d > fw && i + size[d] == size[fw]
+			}
 			for (i = 1; i <= NR; i++) {
 				if (inside && k < fw && i == fw) continue
-				if (inside && k > fw && (i == k || i == r || i > fw && name[i] == "rootfs_data")) continue
+				if (inside && k > fw && (i == k || i == r || i > fw && i == d)) continue
 				total += size[i]
 			}
 			return total
