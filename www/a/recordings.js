@@ -1436,8 +1436,9 @@
 			}
 		}
 		if (state.playhead >= view.from && state.playhead <= view.to) {
-			b += '<div class="rec-head" style="left:' + pct(state.playhead, view).toFixed(3) + '%">' +
-				'<span class="rec-head-t">' + hhmm(state.playhead) + '</span></div>';
+			const at = pct(state.playhead, view).toFixed(3) + '%';
+			b += '<div class="rec-head" style="left:' + at + '"></div>' +
+				'<span class="rec-head-t" style="--rec-at:' + at + '">' + hhmm(state.playhead) + '</span>';
 		}
 		band.innerHTML = b;
 
