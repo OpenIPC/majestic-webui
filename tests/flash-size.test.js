@@ -18,9 +18,9 @@ const { check, group, done } = require('./assert');
 const SH = path.join(__dirname, '..', 'www', 'cgi-bin', 'p', 'flash.sh');
 const K = 1024, M = 1024 * 1024;
 
-// parts: [{ type, size, name?, offset?, chip? }]. null is a directory with no type
+// parts: [{ type, size, name?, offset?, chip?, inside? }]. null is a directory with no type
 // file, 'gap' is a number with no directory at all, and chip: false is an entry
-// with no device link.
+// with no device link; inside: N links mtdN, the partition it was split from.
 function tree(parts, cmdline) {
 	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'flash-'));
 	const mtd = path.join(root, 'sys', 'class', 'mtd');
@@ -35,6 +35,7 @@ function tree(parts, cmdline) {
 		if (p.offset !== undefined) fs.writeFileSync(path.join(d, 'offset'), p.offset + '\n');
 		if (p.name) fs.writeFileSync(path.join(d, 'name'), p.name + '\n');
 		if (p.chip === false) return;
+		if (p.inside !== undefined) return fs.symlinkSync(path.join(mtd, 'mtd' + p.inside), path.join(d, 'device'));
 		const chip = path.join(root, 'devices', p.chip || 'hisi_spi_nor.0');
 		fs.mkdirSync(chip, { recursive: true });
 		fs.symlinkSync(chip, path.join(d, 'device'));
@@ -117,6 +118,12 @@ check('mtdparts that agrees only at first changes nothing',
 	bytes(tree([['boot', 262144, 0], ['env', 65536, 262144], ['firmware', 16449536, 327680], ['kernel', 1966080, 327680], ['rootfs', 6029312, 2293760], ['rootfs_data', 8454144, 8323072]]
 		.map(([name, size, offset]) => ({ type: 'nor', name, size, offset, chip: false })),
 	'mtdparts=nor0:256k(boot),64k(env),1920k(kernel),5888k(rootfs),7808k@0x50000(firmware),-(rootfs_data)')) === String(16 * M));
+
+group('split partitions that link their parent (5.10 and later)');
+check('are not a second chip',
+	bytes(tree([{ size: 0x40000, offset: 0 }, { size: 0x10000, offset: 0x40000 }, { size: 0xfb0000, offset: 0x50000 },
+		{ size: 0x200000, offset: 0, inside: 2 }, { size: 0xdb0000, offset: 0x200000, inside: 2 }, { size: 0x800000, offset: 0x5b0000, inside: 4 }]
+		.map((p) => Object.assign({ type: 'nor' }, p)))) === String(16 * M));
 
 group('no offsets in sysfs (3.x kernels)');
 check('rebuilt from mtdparts, "-" taking the rest',

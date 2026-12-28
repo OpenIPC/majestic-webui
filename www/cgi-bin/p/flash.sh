@@ -23,7 +23,8 @@
 # "firmware" is cut into kernel, rootfs and rootfs_data, which are numbered
 # after it and lie inside it. With no offsets that leaves the sum, which counts
 # what is inside "firmware" once: a 16 MB GM8135 was reported as 31.625 MB
-# (#835).
+# (#835). From 5.10 on such a partition links the one it lies in as its device,
+# not the chip, and is left out for that.
 
 # flash_bytes [sysroot]   total flash in bytes, or nothing when there is none
 #
@@ -42,6 +43,7 @@ flash_bytes() {
 		off=$(cat "$d/offset" 2>/dev/null)
 		chip=-
 		[ -e "$d/device" ] && chip=$(readlink -f "$d/device")
+		case "${chip##*/}" in mtd[0-9]*) continue ;; esac
 		printf '%s %s %s %s %s\n' "$n" "${chip:--}" "${off:--}" "$(cat "$d/size")" "$(cat "$d/name" 2>/dev/null)"
 	done | sort -n | awk -v cmdline="$(cat "$root/proc/cmdline" 2>/dev/null)" '
 		# memparse: decimal or 0x hex, then an optional k/m/g
