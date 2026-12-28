@@ -17,9 +17,13 @@
 # a whole chip (a partitioned master), so it starts at 0. The 3.x kernels some
 # boards still run give no offsets at all, and a chip whose sysfs entry links
 # no device cannot be told from its neighbour; both are rebuilt from the
-# mtdparts= the kernel itself parsed the layout from. Only with no offsets and
-# no usable mtdparts does it fall back to the sum, which is exact for the
-# ordinary end-to-end layout and is all that is left to go on.
+# mtdparts= the kernel itself parsed the layout from.
+#
+# On the split NOR layout the kernel makes partitions mtdparts= does not list:
+# "firmware" is cut into kernel, rootfs and rootfs_data, which are numbered
+# after it and lie inside it. With no offsets that leaves the sum, which counts
+# what is inside "firmware" once: a 16 MB GM8135 was reported as 31.625 MB
+# (#835).
 
 # flash_bytes [sysroot]   total flash in bytes, or nothing when there is none
 #
@@ -38,7 +42,7 @@ flash_bytes() {
 		off=$(cat "$d/offset" 2>/dev/null)
 		chip=-
 		[ -e "$d/device" ] && chip=$(readlink -f "$d/device")
-		printf '%s %s %s %s\n' "$n" "${chip:--}" "${off:--}" "$(cat "$d/size")"
+		printf '%s %s %s %s %s\n' "$n" "${chip:--}" "${off:--}" "$(cat "$d/size")" "$(cat "$d/name" 2>/dev/null)"
 	done | sort -n | awk -v cmdline="$(cat "$root/proc/cmdline" 2>/dev/null)" '
 		# memparse: decimal or 0x hex, then an optional k/m/g
 		function num(s,   n, m, c, i) {
@@ -57,8 +61,9 @@ flash_bytes() {
 		# where the last ended unless it names an @offset. Every size is the
 		# one sysfs reports, which is how a "-" remainder resolves; a size the
 		# command line spells out must agree, or the mtdN-to-partition
-		# pairing is not the one assumed and nothing here is trusted.
-		function rebuild(   t, nt, spec, devs, nd, j, parts, np, p, s, at, k, pos, dev) {
+		# pairing is not the one assumed and nothing here is trusted: off and
+		# chip change only once all of it agrees.
+		function rebuild(   t, nt, spec, devs, nd, j, parts, np, p, s, at, k, pos, dev, o, c) {
 			spec = ""
 			nt = split(cmdline, t, " ")
 			for (j = 1; j <= nt; j++)
@@ -77,15 +82,35 @@ flash_bytes() {
 					at = index(s, "@")
 					if (at) { pos = num(substr(s, at + 1)); s = substr(s, 1, at - 1) }
 					if (s != "-" && num(s) != size[k]) return 0
-					off[k] = pos
-					chip[k] = dev
+					o[k] = pos
+					c[k] = dev
 					pos += size[k]
 				}
 			}
-			return k == NR
+			if (k != NR) return 0
+			for (k = 1; k <= NR; k++) { off[k] = o[k]; chip[k] = c[k] }
+			return 1
+		}
+		# The sum, with what "firmware" and the partitions it shares flash
+		# with hold counted once. Numbered before kernel it holds everything
+		# the kernel split from it, rootfs_data too; numbered after, it is the
+		# alias the fixed layout has over kernel and rootfs.
+		function sum(   i, fw, k, r, inside, total) {
+			for (i = 1; i <= NR; i++) {
+				if (name[i] == "firmware" && !fw) fw = i
+				if (name[i] == "kernel" && !k) k = i
+				if (name[i] == "rootfs" && !r) r = i
+			}
+			inside = fw && k && r && size[k] + size[r] <= size[fw]
+			for (i = 1; i <= NR; i++) {
+				if (inside && k < fw && i == fw) continue
+				if (inside && k > fw && (i == k || i == r || i > fw && name[i] == "rootfs_data")) continue
+				total += size[i]
+			}
+			return total
 		}
 		{
-			chip[NR] = $2; off[NR] = $3; size[NR] = $4
+			chip[NR] = $2; off[NR] = $3; size[NR] = $4; name[NR] = $5
 			if ($3 != "-") hasoff = 1
 			if ($2 == "-") nochip = 1
 		}
@@ -93,8 +118,7 @@ flash_bytes() {
 			if (!NR) exit
 			if ((!hasoff || nochip) && !rebuild()) {
 				if (!hasoff) {
-					for (i = 1; i <= NR; i++) total += size[i]
-					print total
+					print sum()
 					exit
 				}
 				# Offsets, but no way to tell the chips apart: one chip.

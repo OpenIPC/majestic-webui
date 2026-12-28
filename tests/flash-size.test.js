@@ -18,7 +18,7 @@ const { check, group, done } = require('./assert');
 const SH = path.join(__dirname, '..', 'www', 'cgi-bin', 'p', 'flash.sh');
 const K = 1024, M = 1024 * 1024;
 
-// parts: [{ type, size, offset?, chip? }]. null is a directory with no type
+// parts: [{ type, size, name?, offset?, chip? }]. null is a directory with no type
 // file, 'gap' is a number with no directory at all, and chip: false is an entry
 // with no device link.
 function tree(parts, cmdline) {
@@ -33,6 +33,7 @@ function tree(parts, cmdline) {
 		fs.writeFileSync(path.join(d, 'type'), p.type + '\n');
 		fs.writeFileSync(path.join(d, 'size'), p.size + '\n');
 		if (p.offset !== undefined) fs.writeFileSync(path.join(d, 'offset'), p.offset + '\n');
+		if (p.name) fs.writeFileSync(path.join(d, 'name'), p.name + '\n');
 		if (p.chip === false) return;
 		const chip = path.join(root, 'devices', p.chip || 'hisi_spi_nor.0');
 		fs.mkdirSync(chip, { recursive: true });
@@ -110,6 +111,13 @@ check('two chips are told apart by mtdparts',
 check('without mtdparts they are taken as one chip, not summed',
 	bytes(tree(unlinked(sixteen))) === String(16 * M));
 
+// An SSC377D: mtdparts agrees for boot and env, then does not. Those two were
+// left on a chip of their own, and 16 MB read as 16.3125.
+check('mtdparts that agrees only at first changes nothing',
+	bytes(tree([['boot', 262144, 0], ['env', 65536, 262144], ['firmware', 16449536, 327680], ['kernel', 1966080, 327680], ['rootfs', 6029312, 2293760], ['rootfs_data', 8454144, 8323072]]
+		.map(([name, size, offset]) => ({ type: 'nor', name, size, offset, chip: false })),
+	'mtdparts=nor0:256k(boot),64k(env),1920k(kernel),5888k(rootfs),7808k@0x50000(firmware),-(rootfs_data)')) === String(16 * M));
+
 group('no offsets in sysfs (3.x kernels)');
 check('rebuilt from mtdparts, "-" taking the rest',
 	bytes(tree(strip(tiled(av300)),
@@ -119,6 +127,22 @@ check('an @offset span is not counted twice',
 		'mtdparts=hi_sfc:256k(boot),64k(env),2048k(kernel),8192k(rootfs),-(rootfs_data),13M@0x50000(upgrade) rootfstype=squashfs')) === String(16 * M));
 check('a command line that does not match sysfs is not trusted: the sum',
 	bytes(tree(strip(tiled(av300)), 'mtdparts=hi_sfc:256k(boot),64k(env),2048k(kernel),-(rootfs)')) === String(32 * M));
+// Layouts read off cameras; nor() is an entry with no offset and no device link.
+const nor = ([name, size, offset]) => ({ type: 'nor', name, size, offset, chip: false });
+check('split NOR, 8 MB GM8135: mtdparts still has the fixed slots (#835)',
+	bytes(tree([['boot', 0x40000], ['env', 0x10000], ['firmware', 0x7b0000], ['kernel', 0x140000], ['rootfs', 0x4a0000], ['rootfs_data', 0x1d0000]].map(nor),
+		'mtdparts=nor-flash:256k(boot),64k(env),1280k(kernel),4680k(rootfs),5960k@0x50000(firmware),-(rootfs_data)')) === String(8 * M));
+check('split NOR, 16 MB GM8135: mtdparts ends at firmware (#835)',
+	bytes(tree([['boot', 0x50000], ['env', 0x10000], ['firmware', 0xfa0000], ['kernel', 0x140000], ['rootfs', 0x4a0000], ['rootfs_data', 0x9c0000]].map(nor),
+		'mtdparts=nor-flash:320k(boot),64k(env),-(firmware)')) === String(16 * M));
+check('rootfs_data inside rootfs inside firmware',
+	bytes(tree([['boot', 0x40000], ['env', 0x10000], ['firmware', 0xfb0000], ['kernel', 0x1f0000], ['rootfs', 0xdc0000], ['rootfs_data', 0x800000]].map(nor),
+		'mtdparts=hi_sfc:256k(boot),64k(env),-(firmware)')) === String(16 * M));
+check('the fixed slots with a firmware alias and no mtdparts',
+	bytes(tree([['boot', 0x40000], ['env', 0x10000], ['kernel', 0x200000], ['rootfs', 0x500000], ['firmware', 0x700000], ['rootfs_data', 0xb0000]].map(nor),
+		'console=ttyS0')) === String(8 * M));
+check('firmware that was never split is counted',
+	bytes(tree([['boot', 0x40000], ['env', 0x10000], ['firmware', 0x7b0000]].map(nor), 'console=ttyS0')) === String(8 * M));
 check('no mtdparts at all: the sum', bytes(tree(strip(sixteen), 'console=ttyS0')) === String(29 * M));
 
 done();
