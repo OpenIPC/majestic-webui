@@ -372,8 +372,10 @@ if [ "$gpio_ok" = 1 ]; then
 	# The pad's centre button asks for no movement. A board whose head has no
 	# end switches can still centre it, and says how in /usr/sbin/ptz-home.
 	# The query is compared as sent: a value zeroed above must not count.
+	# Its output is dropped: a move it leaves running in the background would
+	# hold this reply open, and the pad takes no press until the reply ends.
 	if [ "$QUERY_STRING" = "h=0&v=0" ] && [ -x /usr/sbin/ptz-home ]; then
-		/usr/sbin/ptz-home
+		/usr/sbin/ptz-home >/dev/null 2>&1
 		exit $?
 	fi
 	# How far and how fast a press moves is a property of the gearbox: the pad's
