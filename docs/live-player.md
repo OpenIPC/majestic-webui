@@ -328,6 +328,11 @@ pad, or `motor` (`/usr/bin/motor`; profile in
 each press and `ptz_step_delay` sets the milliseconds per micro-step (1..99
 each; unset = 1 and 10). One request moves for about 5 s at most, both axes
 together, and a longer one is shortened: 312 steps at 1 ms, 31 at 10 ms.
+The pad's centre button sends `h=0&v=0`, which moves nothing. On `gpio`, a board
+that can centre its head ships an executable `/usr/sbin/ptz-home`, and that
+request runs it instead. It takes no arguments, its output is discarded, and it
+should return promptly, with a long move left in the background: the pad accepts
+no other press until it returns, or for 8 s.
 `pelco` covers both serial variants — four
 directions, zoom and focus, each a fixed timed pulse — speaking
 `j/ptz.cgi?act=<verb>` against a **closed whitelist**, because the verb becomes a
