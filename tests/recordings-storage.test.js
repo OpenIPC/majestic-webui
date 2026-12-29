@@ -40,6 +40,9 @@ function run(pathValue, rc, dirSetup) {
 		const value = pathValue === undefined ? '' : pathValue.replace(/@DIR@/g, dir);
 		const script = [
 			'mj_cfg() {',
+			// A header-path lookup must pass its own short timeout; the default
+			// two-second wait is too much to add to every cardless page.
+			'  if [ "$1" != records.path ] || [ -z "$2" ]; then return 3; fi',
 			'  if [ "' + rc + '" = 0 ]; then printf "%s" "' + value.replace(/"/g, '\\"') + '"; return 0; fi',
 			'  return ' + rc + ';',
 			'}',
@@ -79,7 +82,7 @@ function main() {
 
 	// The SD Card entry manages a card in the slot and must not be offered
 	// for an eMMC partition: its own guard stays on _has_mmc, and the Recordings
-	// guard starts from the one card answer (#803) before asking the path.
+	// guard starts from the one card answer before asking the path.
 	const head = fs.readFileSync(HEADER, 'utf8');
 	check('header.cgi starts the Recordings guard from the card answer',
 		/_has_recordings="\$_has_mmc"/.test(head));

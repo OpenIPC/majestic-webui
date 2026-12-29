@@ -162,6 +162,7 @@ function load(cardHealth, metrics, mode, dayIndex, opt) {
 			// somewhere the clips are not is a fixture describing a camera
 			// recording to a USB stick — which is exactly the case that must
 			// NOT raise a card banner.
+			if (opt.cardFailed) return Promise.reject(new Error('refused'));
 			return json(opt.card || { health: cardHealth, mountpoint: '/rec',
 				totalKb: 1e7, usedKb: 5e6, availKb: 5e6, recBytes: 1e9, fsErrors: [] });
 		}
@@ -463,6 +464,26 @@ async function main() {
 		check('the empty state names the recording storage, not the card', ok &&
 			/recording storage/.test(note) && !/href="sdcard\.cgi"/.test(note) &&
 			!/\bSD card\b/.test(note), note.slice(0, 240));
+	}
+	{
+		// A card response without a mountpoint, or a failed card request, does
+		// not prove the archive is on the card. The shared verdict keeps its
+		// unknown-card behaviour, but the page must not call this storage "the
+		// card" or offer the SD-card page for it.
+		for (const [what, extra] of [
+			['an incomplete card response', { card: { present: false } }],
+			['a failed card request', { cardFailed: true }],
+		]) {
+			const env = load('absent', metricsWith(0, 0), 'continuous', undefined, Object.assign({
+				path: '/mnt/mmcblk0p11/%F', prefix: '/mnt/mmcblk0p11',
+				enabled: false, days: [],
+			}, extra));
+			const ok = await waitFor(() => env.$('rec-note').innerHTML.indexOf('Recording is off') >= 0);
+			const note = env.$('rec-note').innerHTML;
+			check(what + ' uses storage-neutral wording', ok &&
+				/recording storage/.test(note) && !/href="sdcard\.cgi"/.test(note) &&
+				!/\bSD card\b/.test(note), note.slice(0, 260));
+		}
 	}
 
 	done();

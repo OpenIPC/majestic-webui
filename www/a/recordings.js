@@ -1123,13 +1123,18 @@
 	// have to be the same answers.
 	function cardWritable() { return SV.writable(state.card, state.recorder, state.prefix); }
 
-	// Whether the archive lives on the card the SD-card endpoint describes.
-	// recordings.path may point at another mounted filesystem (an internal eMMC
-	// partition, a USB stick, a network mount); storage-verdict already judges
-	// that case as "not the slot", and the wording and links here have to agree
-	// with it rather than send somebody to an SD-card page that cannot manage
-	// the storage they are recording to.
-	function onSdCard() { return SV.onCard(state.card, state.prefix); }
+	// Whether the archive is known to live on the card the SD-card endpoint
+	// describes. recordings.path may point at another mounted filesystem (an
+	// internal eMMC partition, a USB stick, a network mount); storage-verdict
+	// deliberately treats an unknown card as the slot for its warnings, but the
+	// wording and links here must not: only a reported mountpoint containing the
+	// configured prefix earns SD-card language and an SD-card link. When the
+	// location cannot be established, the page speaks about the recording
+	// storage rather than guessing.
+	function onSdCard() {
+		return !!(state.card && state.card.mountpoint && state.prefix &&
+			SV.onCard(state.card, state.prefix));
+	}
 
 	// Why there is no new footage, said on the page people actually arrive at.
 	// The sentences are storage-verdict.js's, which is also what the banner on
@@ -2559,10 +2564,13 @@
 	// merely slow still lands its clip and the page moves on by itself.
 	function stalledNote() {
 		const on = onSdCard();
+		// The filesystem-health endpoint describes the SD device only. For an
+		// archive elsewhere, do not claim its storage reported no fault; from
+		// here the fact is simply that no clip has arrived yet.
 		empty('<strong>Recording is on, but nothing has been written.</strong> ' +
-			'No clip has reached <code>' + esc(state.prefix) + '</code>, and the ' +
-			(on ? 'card ' : 'recording storage ') +
-			'reports no fault. Either the camera cannot write there, or it is running ' +
+			'No clip has reached <code>' + esc(state.prefix) + '</code>' +
+			(on ? ', and the card reports no fault.' : '.') +
+			' Either the camera cannot write there, or it is running ' +
 			'a firmware that only starts recording when it starts — old enough that ' +
 			'switching records on does not take effect until it is restarted.',
 			on ? ' <a href="sdcard.cgi">Check the SD card</a> or ' +

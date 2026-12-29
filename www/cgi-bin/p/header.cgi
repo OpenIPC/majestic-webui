@@ -97,7 +97,7 @@ Pragma: no-cache
 					     usual storage, but records.path may point at an internal
 					     eMMC partition, a USB stick or a network mount, so the
 					     guard is the card OR an existing configured recordings
-					     directory. has_mmc_card is asked once per page (#803);
+					     directory. has_mmc_card is asked once per page and
 					     the SD Card entry below still uses the same answer. -->
 					<% _has_mmc=""; has_mmc_card && _has_mmc=1
 					_has_recordings="$_has_mmc"

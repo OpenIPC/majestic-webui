@@ -114,11 +114,13 @@ has_mmc_card() { sd_card_name >/dev/null; }
 # taken from majestic, not from the request, and cut at the first strftime
 # field the way j/recordings.cgi does. An unanswered request is not a fact
 # about the camera, and an empty path (the whole filesystem) is not an archive.
-# The header guards Recordings with has_mmc_card OR this; the SD Card page
-# itself still asks has_mmc_card alone -- it only manages a card in the slot.
+# The header guards Recordings with has_mmc_card OR this, so it runs while every
+# cardless page is rendered: give the daemon request a short timeout of its own
+# so a silent daemon cannot add the full default wait to each page. The SD Card
+# page itself still asks has_mmc_card alone -- it only manages a card in the slot.
 has_recording_path() {
 	local path prefix
-	path=$(mj_cfg records.path) || return 1
+	path=$(mj_cfg records.path 0.5) || return 1
 	prefix=$(printf '%s' "$path" | sed 's/%.*//; s#/*$##')
 	[ -n "$prefix" ] && [ -d "$prefix" ]
 }
