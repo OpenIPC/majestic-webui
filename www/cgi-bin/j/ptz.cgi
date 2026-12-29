@@ -369,6 +369,13 @@ has_cap pan || HORIZONTAL=0
 has_cap tilt || VERTICAL=0
 
 if [ "$gpio_ok" = 1 ]; then
+	# The pad's centre button asks for no movement. A board whose head has no
+	# end switches can still centre it, and says how in /usr/sbin/ptz-home.
+	# The query is compared as sent: a value zeroed above must not count.
+	if [ "$QUERY_STRING" = "h=0&v=0" ] && [ -x /usr/sbin/ptz-home ]; then
+		/usr/sbin/ptz-home
+		exit $?
+	fi
 	# How far and how fast a press moves is a property of the gearbox: the pad's
 	# five steps at 10 ms barely turn a high-reduction head. ptz_step multiplies
 	# the steps asked for, ptz_step_delay is the milliseconds per micro-step.
