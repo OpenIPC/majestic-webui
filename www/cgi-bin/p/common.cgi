@@ -109,6 +109,20 @@ uses_default_password() {
 # too, so the menu offers the SD pages exactly when there is a card for them).
 has_mmc_card() { sd_card_name >/dev/null; }
 
+# Whether records.path names a directory that exists on storage other than the
+# SD slot: an internal eMMC partition, a USB stick, a network mount. The path is
+# taken from majestic, not from the request, and cut at the first strftime
+# field the way j/recordings.cgi does. An unanswered request is not a fact
+# about the camera, and an empty path (the whole filesystem) is not an archive.
+# The header guards Recordings with has_mmc_card OR this; the SD Card page
+# itself still asks has_mmc_card alone -- it only manages a card in the slot.
+has_recording_path() {
+	local path prefix
+	path=$(mj_cfg records.path) || return 1
+	prefix=$(printf '%s' "$path" | sed 's/%.*//; s#/*$##')
+	[ -n "$prefix" ] && [ -d "$prefix" ]
+}
+
 check_password() {
 	local p="/cgi-bin/access.cgi"
 	[ -z "$SCRIPT_NAME" ] || [ "$SCRIPT_NAME" = "${p}" ] && return
