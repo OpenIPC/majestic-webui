@@ -73,10 +73,32 @@ cleanup() {
 	fi
 	rm -rf "$tmp"
 	tmp=""
+	kill "$watcher" 2>/dev/null
 }
 trap cleanup EXIT
 # ash does not run the EXIT trap when a signal ends it
 trap 'exit 1' HUP INT PIPE TERM
+
+# When the browser goes away mid-scan the web server ends this script with
+# nothing a trap can catch, and the wpa_supplicant below would stay on wlan0. So
+# a process of its own does the cleanup then. It keeps fd 9 open, and its sleeps
+# do not: the lock is free as soon as wlan0 is, and not before.
+watch_script() {
+	setsid sh -c '
+		while [ -d "$2" ] && kill -0 "$1"; do sleep 1 9>&-; done
+		[ -d "$2" ] || exit 0
+		# the script may have gone before the pid was written
+		sleep 1 9>&-
+		pid=$(cat "$2/pid") && kill "$pid"
+		i=0
+		while [ -n "$pid" ] && [ $i -lt 5 ] && kill -0 "$pid"; do
+			i=$((i + 1))
+			sleep 1 9>&-
+		done
+		rm -rf "$2"
+	' wifiscan $$ "$1" </dev/null >/dev/null 2>&1 &
+	watcher=$!
+}
 
 # 1) wpa_cli (when wpa_supplicant runs with a control socket): scan + scan_results
 if command -v wpa_cli >/dev/null 2>&1; then
@@ -85,6 +107,7 @@ if command -v wpa_cli >/dev/null 2>&1; then
 	if ! supplicant_runs; then
 		tmp=$(mktemp -d /tmp/wifiscan.XXXXXX) && {
 			echo 'ctrl_interface=/var/run/wpa_supplicant' > "$tmp/conf"
+			watch_script "$tmp"
 			wpa_supplicant -B -i "$DEV" -D nl80211,wext -c "$tmp/conf" -P "$tmp/pid" >/dev/null 2>&1 9>&-
 			sleep 1
 		}

@@ -64,12 +64,12 @@ function reset(...flags) {
 	for (const f of flags) f === 'running' ? running('100', 'wlan0') : fs.writeFileSync(at(f), '');
 }
 
-function scan(killAfter) {
+function scan(killAfter, signal) {
 	return new Promise(resolve => {
 		const p = spawn('sh', [at('scan.cgi')], { env: { ...process.env, PATH: at('bin') + ':' + process.env.PATH } });
 		let out = '';
 		p.stdout.on('data', d => { out += d; });
-		if (killAfter) setTimeout(() => p.kill('SIGTERM'), killAfter);
+		if (killAfter) setTimeout(() => p.kill(signal || 'SIGTERM'), killAfter);
 		p.on('close', () => {
 			let json = null;
 			try { json = JSON.parse(out.slice(out.indexOf('\n\n') + 2)); } catch (e) { /* stays null */ }
@@ -131,6 +131,14 @@ const left = () => fs.readdirSync(at('tmp')).concat(fs.readdirSync(at('proc'))).
 	await scan(450);
 	check('it had started one', starts() === 1, String(starts()));
 	check('and stopped it', left() === '', left());
+
+	group('the browser goes away: the script ends with no trap run');
+	reset();
+	scan(450, 'SIGKILL');
+	await new Promise(resolve => setTimeout(resolve, 440));
+	check('it had started one', starts() === 1, String(starts()));
+	for (let i = 0; i < 50 && left() !== ''; i++) await new Promise(resolve => setTimeout(resolve, 100));
+	check('it is stopped all the same', left() === '', left());
 
 	group('a network saved: the running wpa_supplicant is used and kept');
 	reset('running', 'sock');
