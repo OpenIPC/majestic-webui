@@ -8,15 +8,41 @@ printf 'HTTP/1.1 200 OK\nContent-Type: application/json\nCache-Control: no-store
 json_str() { printf '%s' "$1" | tr -d '\000-\037' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 num() { printf '%s' "$1" | grep -oE '^-?[0-9]+' || printf '0'; }
 
-if [ ! -e "/sys/class/net/$DEV" ]; then
-	printf '{"networks":[],"error":"no Wi-Fi interface"}'
-	exit 0
-fi
+fail() { printf '{"networks":[],"error":"%s"}' "$1"; exit 0; }
+
+[ -e "/sys/class/net/$DEV" ] || fail "no Wi-Fi interface"
+
+# One scan at a time: a second one would find the first one's temporary
+# wpa_supplicant and lose it halfway. busybox flock has no -w.
+exec 9>/tmp/wifiscan.lock
+timeout 20 flock 9 || fail "another scan is still running"
 
 ip link set "$DEV" up 2>/dev/null
 
 # intermediate lines: "signal|security|ssid"
 raw=""
+scanned=""
+error="the Wi-Fi scan failed"
+
+# Stops the wpa_supplicant started below, and waits for it to go: it takes the
+# control socket with it, and the next scan must not find it half gone.
+tmp=""
+cleanup() {
+	[ -n "$tmp" ] || return
+	pid=$(cat "$tmp/pid" 2>/dev/null)
+	if [ -n "$pid" ] && kill "$pid" 2>/dev/null; then
+		i=0
+		while [ $i -lt 5 ] && kill -0 "$pid" 2>/dev/null; do
+			i=$((i + 1))
+			sleep 1
+		done
+	fi
+	rm -rf "$tmp"
+	tmp=""
+}
+trap cleanup EXIT
+# ash does not run the EXIT trap when a signal ends it
+trap 'exit 1' HUP INT PIPE TERM
 
 # 1) wpa_cli (when wpa_supplicant runs with a control socket): scan + scan_results
 if command -v wpa_cli >/dev/null 2>&1; then
@@ -24,15 +50,23 @@ if command -v wpa_cli >/dev/null 2>&1; then
 	# there is nothing for wpa_cli to talk to: run one for the scan alone.
 	if ! pidof wpa_supplicant >/dev/null; then
 		tmp=$(mktemp -d /tmp/wifiscan.XXXXXX) && {
-			trap 'kill "$(cat "$tmp/pid" 2>/dev/null)" 2>/dev/null; rm -rf "$tmp"' EXIT
 			echo 'ctrl_interface=/var/run/wpa_supplicant' > "$tmp/conf"
-			wpa_supplicant -B -i "$DEV" -D nl80211,wext -c "$tmp/conf" -P "$tmp/pid" >/dev/null 2>&1
+			wpa_supplicant -B -i "$DEV" -D nl80211,wext -c "$tmp/conf" -P "$tmp/pid" >/dev/null 2>&1 9>&-
 			sleep 1
 		}
+	elif ! wpa_cli -i "$DEV" ping >/dev/null 2>&1; then
+		# Settings saved before setnetwork wrote a ctrl_interface.
+		error="save the Wi-Fi settings once more, then scan again"
 	fi
-	wpa_cli -i "$DEV" scan >/dev/null 2>&1
-	sleep 4
-	sr=$(wpa_cli -i "$DEV" scan_results 2>/dev/null)
+	# FAIL-BUSY is a scan already under way, whose results are as good.
+	case "$(wpa_cli -i "$DEV" scan 2>/dev/null)" in
+		OK | FAIL-BUSY)
+			sleep 4
+			sr=$(wpa_cli -i "$DEV" scan_results 2>/dev/null) && scanned=1
+			;;
+		*) sr="" ;;
+	esac
+	cleanup
 	raw=$(printf '%s\n' "$sr" | awk -F'\t' '
 		NR>1 && NF>=5 && $5!="" {
 			sec="open";
@@ -43,7 +77,8 @@ fi
 
 # 2) fallback to iwlist
 if [ -z "$raw" ] && command -v iwlist >/dev/null 2>&1; then
-	raw=$(iwlist "$DEV" scan 2>/dev/null | awk '
+	iw=$(iwlist "$DEV" scan 2>/dev/null) && scanned=1
+	raw=$(printf '%s\n' "$iw" | awk '
 		/Signal level/      { s=$0; sub(/.*Signal level[=:]/,"",s); sub(/[ ].*/,"",s); sig=s }
 		/Encryption key:on/  { enc=1 }
 		/Encryption key:off/ { enc=0 }
@@ -56,6 +91,8 @@ if [ -z "$raw" ] && command -v iwlist >/dev/null 2>&1; then
 			sig=""; enc=0; sec=""
 		}')
 fi
+
+[ -n "$raw" ] || [ -n "$scanned" ] || fail "$error"
 
 # dedup by ssid keeping the strongest signal (largest dBm)
 dedup=$(printf '%s\n' "$raw" | awk -F'|' '
