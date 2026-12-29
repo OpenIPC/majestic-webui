@@ -13,9 +13,43 @@ fail() { printf '{"networks":[],"error":"%s"}' "$1"; exit 0; }
 [ -e "/sys/class/net/$DEV" ] || fail "no Wi-Fi interface"
 
 # One scan at a time: a second one would find the first one's temporary
-# wpa_supplicant and lose it halfway. busybox flock has no -w.
-exec 9>/tmp/wifiscan.lock
-timeout 20 flock 9 || fail "another scan is still running"
+# wpa_supplicant and lose it halfway. The lock is the one S41wlanap and qrscan.sh
+# hold while they change wlan0, so neither starts its own during a scan.
+LOCK=/var/run/wlan0.lock
+
+# Kernels built without CONFIG_FILE_LOCKING fail every flock, and with the same
+# exit code as a held lock. A file nobody else has tells the two apart.
+flock_works() {
+	probe=$(mktemp /tmp/wifiscan.XXXXXX) || return 1
+	( flock -n 8 ) 8>"$probe" 2>/dev/null
+	rc=$?
+	rm -f "$probe"
+	return $rc
+}
+
+# touch first: ash exits when exec cannot open its file
+if touch "$LOCK" 2>/dev/null && exec 9>"$LOCK" && ! flock -n 9 2>/dev/null && flock_works; then
+	i=0
+	until flock -n 9; do
+		i=$((i + 1))
+		[ $i -le 20 ] || fail "the Wi-Fi is busy, try again in a minute"
+		sleep 1
+	done
+fi
+
+# Whether a wpa_supplicant runs on $DEV. The setup access point has its own, on
+# wlan1 where the driver has one.
+supplicant_runs() {
+	for p in /proc/[0-9]*; do
+		comm=""
+		read -r comm 2>/dev/null < "$p/comm"
+		[ "$comm" = wpa_supplicant ] || continue
+		case "$(tr '\0' ' ' 2>/dev/null < "$p/cmdline")" in
+			*"-i $DEV "* | *"-i$DEV "*) return 0 ;;
+		esac
+	done
+	return 1
+}
 
 ip link set "$DEV" up 2>/dev/null
 
@@ -48,7 +82,7 @@ trap 'exit 1' HUP INT PIPE TERM
 if command -v wpa_cli >/dev/null 2>&1; then
 	# wpa_supplicant only runs once a network has been saved, so on first setup
 	# there is nothing for wpa_cli to talk to: run one for the scan alone.
-	if ! pidof wpa_supplicant >/dev/null; then
+	if ! supplicant_runs; then
 		tmp=$(mktemp -d /tmp/wifiscan.XXXXXX) && {
 			echo 'ctrl_interface=/var/run/wpa_supplicant' > "$tmp/conf"
 			wpa_supplicant -B -i "$DEV" -D nl80211,wext -c "$tmp/conf" -P "$tmp/pid" >/dev/null 2>&1 9>&-
