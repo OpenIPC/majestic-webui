@@ -20,8 +20,18 @@ raw=""
 
 # 1) wpa_cli (when wpa_supplicant runs with a control socket): scan + scan_results
 if command -v wpa_cli >/dev/null 2>&1; then
+	# wpa_supplicant only runs once a network has been saved, so on first setup
+	# there is nothing for wpa_cli to talk to: run one for the scan alone.
+	if ! pidof wpa_supplicant >/dev/null; then
+		tmp=$(mktemp -d /tmp/wifiscan.XXXXXX) && {
+			trap 'kill "$(cat "$tmp/pid" 2>/dev/null)" 2>/dev/null; rm -rf "$tmp"' EXIT
+			echo 'ctrl_interface=/var/run/wpa_supplicant' > "$tmp/conf"
+			wpa_supplicant -B -i "$DEV" -D nl80211,wext -c "$tmp/conf" -P "$tmp/pid" >/dev/null 2>&1
+			sleep 1
+		}
+	fi
 	wpa_cli -i "$DEV" scan >/dev/null 2>&1
-	sleep 2
+	sleep 4
 	sr=$(wpa_cli -i "$DEV" scan_results 2>/dev/null)
 	raw=$(printf '%s\n' "$sr" | awk -F'\t' '
 		NR>1 && NF>=5 && $5!="" {
