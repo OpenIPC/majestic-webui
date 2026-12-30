@@ -91,10 +91,16 @@ server.listen(0, '127.0.0.1', async () => {
 		['/usr/sbin/max', stub('max')],
 	];
 	const dir = path.join(tmp, 'spool');
+	const meminfo = path.join(tmp, 'meminfo');
+	const memory = (free, cached, shmem) => fs.writeFileSync(meminfo,
+		'MemTotal: 30448 kB\nMemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: ' + cached +
+		' kB\nSwapCached: 0 kB\nShmem: ' + shmem + ' kB\nSwapFree: 0 kB\n');
+	memory(5000, 12000, 1000);
 	const notify = rewrite('sbin/event-notify.sh', [
 		['CONF_DIR=/etc/webui', 'CONF_DIR=' + conf],
 		['DIR=/tmp/event-notify', 'DIR=' + dir],
 		['localhost/video.mp4', cam + '/video.mp4'],
+		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
 	].concat(senders), 'event-notify.sh');
 	const report = rewrite('sbin/count-report',
 		[['URL=localhost', 'URL=' + cam]].concat(senders), 'count-report');
@@ -150,7 +156,7 @@ server.listen(0, '127.0.0.1', async () => {
 		reset({ telegram: ['lines', 'video', 'video_seconds=7'], max: ['lines', 'video', 'video_seconds=7'] });
 		await run(notify, 'out', 'vehicle', 'Въезд');
 		m = messages();
-		check('one capture for both', clips.join() === '/video.mp4?pre=7&duration=7', clips.join());
+		check('one capture for both', clips.join() === '/video.mp4?duration=7', clips.join());
 		check('each in its own language', m.length === 2 && m[0].includes('[Въезд: vehicle out]') &&
 			m[1].includes('[Въезд: выезд]'), m.join('|'));
 		check('and the file is gone afterwards',
@@ -161,6 +167,34 @@ server.listen(0, '127.0.0.1', async () => {
 		m = messages();
 		check('a clip refused leaves the words', m.length === 1 && /\[--text\]\ndoor: in\nlab-cam, /.test(m[0]), m[0]);
 		check('and the log says why', /HTTP 503/.test(log()), log());
+
+		group(name + ' — a clip there is no memory for');
+		reset({ telegram: ['people', 'video'], max: ['people', 'video'] });
+		memory(1100, 13000, 9000);
+		await run(notify, 'object', 'human');
+		m = messages();
+		check('is not asked for', clips.length === 0, clips.join());
+		check('a picture goes instead, to each', m.length === 2 && m.every((x) => x.includes('[--image]')), m.join('|'));
+		check('and the log says why', /too little memory/.test(log()), log());
+		memory(5000, 12000, 1000);
+		reset({ telegram: ['people', 'video'] });
+		clipDelay = 6000;
+		const short = Date.now();
+		const filling = run(notify, 'object', 'human');
+		for (let i = 0; i < 100 && !clips.length; i++) await new Promise((r) => setTimeout(r, 20));
+		memory(1100, 13000, 9000);
+		await filling;
+		m = messages();
+		check('one that runs out is stopped', Date.now() - short < 4000, Date.now() - short);
+		check('and a picture goes instead', m.length === 1 && m[0].includes('[--image]') &&
+			m[0].includes('[Person seen]'), m.join('|'));
+		check('and nothing is left behind', !fs.readdirSync(dir).some((f) => /mp4|short/.test(f)),
+			fs.readdirSync(dir).join());
+		memory(5000, 12000, 1000);
+		clips.length = 0;
+		clipDelay = 0;
+		await run(notify, 'object', 'human');
+		check('the next has its clip again', clips.length === 1, clips.join());
 
 		group(name + ' — events during a send');
 		reset({ telegram: ['people', 'lines', 'video', 'video_seconds=5'] });
