@@ -1292,6 +1292,12 @@ fi
 		<% if [ "$network_dhcp" = "true" ]; then %>
 		<p class="mj-card-note" id="ip-auto-note">Set by the router. Choose Manual to enter them yourself.</p>
 		<% fi %>
+		<%# A fixed address without a resolver saves and applies like any other,
+		    and the names keep resolving until the next restart if the last
+		    lease left its servers behind. After that everything that needs a
+		    name fails, each with an error of its own that does not say DNS.
+		    network.js follows the field; this decides the state on arrival. %>
+		<p class="mj-card-note text-warning" id="ip-nodns-note"<% [ "$network_dhcp" != "true" ] && [ -z "$network_nameserver" ] || printf ' hidden' %>>No DNS server is set. <% [ "$(echo "$network_list" | wc -w)" -gt 1 ] && printf 'Unless another connection supplies one, the' || printf 'The' %> camera cannot look up names, so clock sync, firmware updates and Telegram will not work. Your router's address usually works here.</p>
 	</div></div>
 	</div>
 
