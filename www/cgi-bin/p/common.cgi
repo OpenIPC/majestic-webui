@@ -628,6 +628,15 @@ hook_say() {
 		motion_refused)
 			printf '%s' "Камера не приняла скрипт, который отправляет движение."
 			return ;;
+		event_unreadable)
+			printf '%s' "Один из файлов настроек уведомлений не читается, поэтому то, что камера запускает, распознав кого-то, осталось без изменений."
+			return ;;
+		event_taken)
+			printf '%s' "Распознав кого-то, камера уже запускает свой скрипт, поэтому его не трогали. Удалите ${event_hook_path}, чтобы отправлять это отсюда."
+			return ;;
+		event_refused)
+			printf '%s' "Камера не приняла скрипт, который отправляет людей и пересечения линий."
+			return ;;
 		esac
 	fi
 
@@ -652,6 +661,12 @@ hook_say() {
 		printf '%s' "The camera already runs a script of its own when movement starts, so it was left alone. Remove ${motion_hook_path} to have movement sent from here on a camera with no memory card." ;;
 	motion_refused)
 		printf '%s' "The camera would not take the script that sends movement." ;;
+	event_unreadable)
+		printf '%s' "One of the notification settings files could not be read, so what the camera runs when it recognises someone was left alone." ;;
+	event_taken)
+		printf '%s' "The camera already runs a script of its own when it recognises someone, so it was left alone. Remove ${event_hook_path} to have that sent from here." ;;
+	event_refused)
+		printf '%s' "The camera would not take the script that sends people and line crossings." ;;
 	esac
 }
 
@@ -865,7 +880,98 @@ motion_hook_sync() {
 	return 0
 }
 
-# Both hooks, and one sentence for whatever did not happen. The pages call this
+# What the camera runs when it recognises someone or counts a crossing. The
+# same shape as the movement hook, and the same rule about a script that is
+# somebody else's.
+#
+# An image whose camera recognises nobody carries no worker, and a page drawn
+# there offers none of these switches; a setting left over from a restored
+# backup is then nothing to wire and nothing to report.
+event_hook_path=/usr/sbin/event.sh
+event_hook_worker=/usr/sbin/event-notify.sh
+
+event_hook_wanted() {
+	_eh_unsure=0
+	for _eh_name in telegram ntfy max; do
+		[ -e "/etc/webui/${_eh_name}.conf" ] || continue
+		(
+			. "/etc/webui/${_eh_name}.conf"
+			eval "[ \"\$${_eh_name}_enabled\" = true ] &&
+				case \" \$${_eh_name}_people \$${_eh_name}_vehicles \$${_eh_name}_lines \" in
+				*' true '*) true ;;
+				*) false ;;
+				esac"
+		)
+		case $? in
+		0) return 0 ;;
+		1) ;;
+		*) _eh_unsure=1 ;;
+		esac
+	done
+	[ "$_eh_unsure" = 1 ] && return 2
+	return 1
+}
+
+event_hook_sync() {
+	event_hook_msg=""
+	[ -x "$event_hook_worker" ] || return 0
+
+	event_hook_wanted
+	_eh_want=$?
+	if [ "$_eh_want" = 2 ]; then
+		event_hook_msg=$(hook_say event_unreadable)
+		return 1
+	fi
+
+	_eh_ours=1
+	if [ -e "$event_hook_path" ]; then
+		_eh_ours=0
+		grep -qF "$motion_hook_mark" "$event_hook_path" 2>/dev/null && _eh_ours=2
+	fi
+
+	if [ "$_eh_want" = 0 ]; then
+		case "$_eh_ours" in
+		2) return 0 ;;
+		0)
+			event_hook_msg=$(hook_say event_taken)
+			return 1
+			;;
+		esac
+		cat > "$event_hook_path" <<-HOOK
+			#!/bin/sh
+			${motion_hook_mark}
+			#
+			# Delete this file to stop people and crossings being sent, or replace
+			# it with a script of your own -- nothing here will overwrite one.
+			exec ${event_hook_worker} "\$@"
+		HOOK
+		if ! grep -qF "exec ${event_hook_worker}" "$event_hook_path" 2>/dev/null ||
+			! chmod 0755 "$event_hook_path" || [ ! -x "$event_hook_path" ]; then
+			rm -f "$event_hook_path"
+			event_hook_msg=$(hook_say event_refused)
+			return 1
+		fi
+		return 0
+	fi
+
+	[ "$_eh_ours" = 2 ] && rm -f "$event_hook_path"
+	return 0
+}
+
+# The daily count report's cron line for one sender: count_report_sync <name>.
+# Its settings are in the page's own variables, as they were just saved.
+count_report_sync() {
+	sed -i "\\#/usr/sbin/count-report $1\$#d" /etc/crontabs/root
+	eval "_cr_on=\$${1}_enabled\$${1}_report; _cr_hour=\$${1}_report_hour"
+	[ "$_cr_on" = truetrue ] && [ -x "$event_hook_worker" ] || return 0
+	case "$_cr_hour" in
+	[0-9] | 1[0-9] | 2[0-3]) ;;
+	*) _cr_hour=20 ;;
+	esac
+	echo "0 ${_cr_hour} * * * /usr/sbin/count-report $1" >> /etc/crontabs/root
+}
+
+# All the hooks, and one sentence for whatever did not happen. The pages call this
 # rather than the two separately, so that a page can never report one of them
 # as the whole answer.
 notify_hooks_sync() {
@@ -874,6 +980,8 @@ notify_hooks_sync() {
 	clip_hook_sync || notify_hooks_msg="$clip_hook_msg"
 	motion_hook_sync ||
 		notify_hooks_msg="${notify_hooks_msg}${notify_hooks_msg:+ }${motion_hook_msg}"
+	event_hook_sync ||
+		notify_hooks_msg="${notify_hooks_msg}${notify_hooks_msg:+ }${event_hook_msg}"
 
 	[ -z "$notify_hooks_msg" ]
 }

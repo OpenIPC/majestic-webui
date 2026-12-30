@@ -131,6 +131,37 @@ group('a switch the camera cannot act on');
 		quiet.level === 'ok' && !quiet.why.motion, JSON.stringify(quiet.why));
 }
 
+group('people, vehicles, lines and the daily count');
+{
+	const get = (c, dot) => dot.split('.').reduce((o, k) => (o == null ? undefined : o[k]), c);
+	const cam = (c) => win.NotifyStatus.watching(c, get);
+	const all = { motion: false, schedule: false, people: true, vehicles: true, lines: true, report: true };
+	const full = cam({ motionDetect: { enabled: false },
+		objectDetect: { enabled: true, people: true, vehicles: true },
+		counting: { enabled: true, lines: '[{}]' } });
+	const good = ask({ triggers: all, camera: full });
+	check('each is a clause of its own', good.level === 'ok' && good.when ===
+		'when a person is seen, when a vehicle is seen, when someone crosses a line, ' +
+		'with a daily count and when something asks', good.when);
+
+	const off = ask({ triggers: all, camera: cam({ motionDetect: { enabled: true },
+		objectDetect: { enabled: false, people: true }, counting: { enabled: true, lines: '' } }) });
+	check('the detector off names people and vehicles', !!off.why.people && !!off.why.vehicles, JSON.stringify(off.why));
+	check('no line drawn names the crossings but not the count', !!off.why.lines && !off.why.report);
+	check('and only what works is promised', off.level === 'warn' &&
+		off.when === 'with a daily count and when something asks', off.when);
+
+	// Counting starts the detector by itself.
+	const alone = ask({ triggers: all, camera: cam({ objectDetect: { enabled: false, people: true },
+		counting: { enabled: true, lines: 'door:1,2,3,4' } }) });
+	check('counting works with object detection off', !alone.why.lines && !alone.why.report,
+		JSON.stringify(alone.why));
+
+	const bare = ask({ triggers: all, camera: cam({ motionDetect: { enabled: true } }) });
+	check('a camera that does not mention them is not accused', !bare.why.people && !bare.why.lines,
+		JSON.stringify(bare.why));
+}
+
 group('a camera that has not answered is not a camera reporting off');
 {
 	// mjConfig() resolves {} on failure. If that read as "motion detection is

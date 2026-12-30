@@ -107,7 +107,9 @@ tagged `# af-triggers` in root's crontab and the `/usr/bin/af-trigger-check`
 they run, since the page that could switch them off is gone. The Settings
 page's Autofocus triggers card is drawn only where that endpoint is installed.
 The Counting page
-(`counting.cgi`, `a/counting.js`, `a/counting-data.js`) follows
+(`counting.cgi`, `a/counting.js`, `a/counting-data.js`), with the two scripts
+that send what is seen and counted (`sbin/event-notify.sh`,
+`sbin/count-report`), follows
 `BR2_PACKAGE_MAJESTIC_WEBUI_COUNTING`, which defaults on wherever the image
 carries an object-detection model (`xmnpu-models` or `cpu-models`): counting
 runs on the detector's boxes. The page is its own witness,

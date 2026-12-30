@@ -470,7 +470,8 @@ build_plan() {
 						continue
 					fi
 					;;
-				www/cgi-bin/counting.cgi | www/a/counting.js | www/a/counting-data.js)
+				www/cgi-bin/counting.cgi | www/a/counting.js | www/a/counting-data.js | \
+				sbin/event-notify.sh | sbin/count-report)
 					if [ "$counting" != 1 ]; then
 						echo "$d" >>"$tmp/skipped"
 						continue

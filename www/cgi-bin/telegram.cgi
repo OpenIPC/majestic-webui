@@ -2,7 +2,7 @@
 <%in p/common.cgi %>
 <%
 config_file=/etc/webui/telegram.conf
-params="enabled token channel thread_id interval caption crontab clips video video_seconds document heif proxy"
+params="enabled token channel thread_id interval caption crontab clips video video_seconds document heif proxy people vehicles lines report report_hour"
 
 # webhook for remote send, returns [t|f]
 #
@@ -79,6 +79,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			echo "${cron_when} /usr/sbin/telegram" >> /etc/crontabs/root
 		fi
 
+		count_report_sync telegram
 		if notify_hooks_sync; then
 			redirect_back "success" "Telegram settings saved."
 		fi
@@ -153,9 +154,10 @@ tg_who="not addressed yet"
 [ "$tg_addressed" = "true" ] && tg_who="to chat $(esc "$telegram_channel")"
 %>
 
+<%in p/notify.cgi %>
 <%in p/header.cgi %>
 
-<script type="application/json" id="mj-notify-boot">{"key":"telegram","label":"Telegram","sender":<%= $tg_sender %>,"addressed":<%= $tg_addressed %>,"missing":"it needs a bot and a chat","schedulable":true,"saved":{"enabled":<%= $tg_on %>,"video":<%= $tg_vid %>,"seconds":<%= $telegram_video_seconds %>,"clips":<%= $tg_clips %>,"crontab":<%= $tg_cron %>,"interval":<%= $telegram_interval %>}}</script>
+<script type="application/json" id="mj-notify-boot">{"key":"telegram","label":"Telegram","sender":<%= $tg_sender %>,"addressed":<%= $tg_addressed %>,"missing":"it needs a bot and a chat","schedulable":true,"saved":{"enabled":<%= $tg_on %>,"video":<%= $tg_vid %>,"seconds":<%= $telegram_video_seconds %>,"clips":<%= $tg_clips %>,"crontab":<%= $tg_cron %>,"interval":<%= $telegram_interval %>,<% event_saved telegram %>}}</script>
 
 <div class="mj-status<%= $tg_level %>" id="mj-notify-status">
 	<span class="mj-status-ico">
@@ -233,6 +235,8 @@ tg_who="not addressed yet"
 					<input type="checkbox" class="form-check-input" id="telegram_clips" name="telegram_clips" value="true" <% [ "$telegram_clips" = "true" ] && echo checked %> aria-label="When something moves">
 				</span>
 			</div>
+
+			<% event_rows telegram %>
 
 			<div class="mj-trig" id="mj-trig-schedule">
 				<span class="mj-trig-t">

@@ -43,6 +43,14 @@ fi
 workdir=$(mktemp -d /tmp/ntfy.XXXXXX) || exit 1
 trap 'rm -rf "$workdir"' EXIT INT TERM
 
+# --caption comes first and says what happened, ahead of the usual wording:
+# what sbin/event-notify.sh sends with.
+caption=""
+if [ "$1" = "--caption" ]; then
+    caption=$2
+    shift 2
+fi
+
 # What to send, in the order the answers are allowed to win: the caller's file,
 # the caller's word, then the configuration.
 #
@@ -58,6 +66,11 @@ case "$1" in
     ;;
 --image)
     mode=image
+    shift
+    ;;
+--text)
+    # A message rather than a picture, read from stdin, as sbin/telegram has it.
+    mode=text
     shift
     ;;
 esac
@@ -78,7 +91,13 @@ filename="$(hostname -s | tr ' ' '-')"-"$(date +'%Y%m%d-%H%M%S')"
 # Called with a path, send that file instead of taking a picture -- that is how
 # majestic hands over a finished recording. The file belongs to the caller, so
 # it is never put in the workdir and never removed.
-if [ -n "$1" ]; then
+if [ "$mode" = "text" ]; then
+    cat > "$workdir/text"
+    if [ ! -s "$workdir/text" ]; then
+        echo "Nothing to send"
+        exit 1
+    fi
+elif [ -n "$1" ]; then
     snapshot=$1
     if [ ! -s "$snapshot" ]; then
         echo "Nothing to send: $snapshot"
@@ -196,15 +215,24 @@ if [ "$ntfy_proxy" = "true" ] && [ -e "/etc/webui/proxy.conf" ]; then
 fi
 
 # Headlines
-set -- "$@" -H "Title: Motion Detected"
+# A header is one line, so several things that happened are joined into one.
+title="Motion Detected"
+[ "$mode" = "text" ] && title=$(hostname -s)
+[ -n "$caption" ] && title=$(printf '%s' "$caption" | tr -d '\r' | awk '{ printf "%s%s", (NR > 1 ? ", " : ""), $0 }')
+set -- "$@" -H "Title: ${title}"
 set -- "$@" -H "Priority: ${ntfy_priority}"
 set -- "$@" -H "Tags: warning,rotating_light"
-set -- "$@" -H "Message: ${ntfy_message}"
-set -- "$@" -H "Filename: $(basename "$snapshot")"
-set -- "$@" -H "Content-Type: ${content_type}"
+if [ "$mode" = "text" ]; then
+    # The body is the message itself.
+    set -- "$@" -H "Content-Type: text/plain; charset=utf-8" --data-binary "@$workdir/text"
+else
+    set -- "$@" -H "Message: ${ntfy_message}"
+    set -- "$@" -H "Filename: $(basename "$snapshot")"
+    set -- "$@" -H "Content-Type: ${content_type}"
 
-# Sending a file
-set -- "$@" -T "$snapshot"
+    # Sending a file
+    set -- "$@" -T "$snapshot"
+fi
 set -- "$@" "${ntfy_server}/${ntfy_topic}"
 
 # Login and password

@@ -9705,6 +9705,11 @@ body > main > .container > form > .mj-foot {
 	color: var(--bs-secondary-color);
 }
 
+.mj-trig-t > .form-select {
+	width: auto;
+	margin-top: 0.5rem;
+}
+
 /* Dimmed rather than hidden: a switch that vanishes when the camera cannot act
    on it takes the explanation with it. */
 .mj-trig-off .mj-trig-t > b,

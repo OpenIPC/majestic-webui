@@ -2,7 +2,7 @@
 <%in p/common.cgi %>
 <%
 config_file=/etc/webui/ntfy.conf
-params="enabled server topic user pass caption clips video video_seconds heif priority proxy"
+params="enabled server topic user pass caption clips video video_seconds heif priority proxy people vehicles lines report report_hour"
 
 # Three verbs over one path. ?send=test is the button on this page and sends
 # whatever the settings say, because that is what a test is for. ?send=image and
@@ -89,6 +89,7 @@ if [ "$REQUEST_METHOD" = "POST" ]; then
 			conf_write "ntfy_${p}" "$_v" >> "$config_file"
 		done
 
+		count_report_sync ntfy
 		if notify_hooks_sync; then
 			redirect_back "success" "Ntfy settings saved."
 		fi
@@ -153,9 +154,10 @@ nf_who="not addressed yet"
 [ "$nf_addressed" = "true" ] && nf_who="to a private topic on $(esc "${ntfy_server#*://}")"
 %>
 
+<%in p/notify.cgi %>
 <%in p/header.cgi %>
 
-<script type="application/json" id="mj-notify-boot">{"key":"ntfy","label":"Ntfy","sender":<%= $nf_sender %>,"addressed":<%= $nf_addressed %>,"missing":"it needs a topic","schedulable":false,"saved":{"enabled":<%= $nf_on %>,"video":<%= $nf_vid %>,"seconds":<%= $ntfy_video_seconds %>,"clips":<%= $nf_clips %>,"crontab":false,"interval":0}}</script>
+<script type="application/json" id="mj-notify-boot">{"key":"ntfy","label":"Ntfy","sender":<%= $nf_sender %>,"addressed":<%= $nf_addressed %>,"missing":"it needs a topic","schedulable":false,"saved":{"enabled":<%= $nf_on %>,"video":<%= $nf_vid %>,"seconds":<%= $ntfy_video_seconds %>,"clips":<%= $nf_clips %>,"crontab":false,"interval":0,<% event_saved ntfy %>}}</script>
 
 <div class="mj-status<%= $nf_level %>" id="mj-notify-status">
 	<span class="mj-status-ico">
@@ -247,6 +249,8 @@ nf_who="not addressed yet"
 					<input type="checkbox" class="form-check-input" id="ntfy_clips" name="ntfy_clips" value="true" <% [ "$ntfy_clips" = "true" ] && echo checked %> aria-label="When something moves">
 				</span>
 			</div>
+
+			<% event_rows ntfy %>
 
 			<div class="mj-trig">
 				<span class="mj-trig-t">
