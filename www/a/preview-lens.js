@@ -30,21 +30,23 @@ window.MajesticLens = (function () {
 	// Camera 0 is the one to think about. Where the board combines its sensors,
 	// the two-lens camera is part of that picture and the control belongs there
 	// too. With the combined picture off, camera 0 is the first sensor again,
-	// which no lens change touches: MajesticSources drops the camera that
-	// repeats another, so every camera still being listed is the evidence that
-	// camera 0 is a picture of its own. Sources nobody has answered for are no
-	// evidence, and show nothing.
+	// which no lens change touches, and camera 1 then carries camera 0's own
+	// stream ids. So camera 1's ids are the evidence, whether or not anything
+	// can be watched on them; without them nothing is known and nothing shows.
 	function entryFor(shown, cameras, sources) {
 		const two = (Array.isArray(cameras) ? cameras : [])
 			.filter((c) => c && c.lenses > 1);
 		const own = two.find((c) => c.camera === shown);
 		if (own) return own;
-		const S = window.MajesticSources;
-		if (shown !== 0 || !S || !Array.isArray(sources)) return null;
-		const sensors = sources.filter((s) => s && s.kind !== 'external');
-		const kept = S.watchableSources(sensors);
-		if (sensors.length < 3 || kept.length !== sensors.length) return null;
-		return two.find((c) => kept.some((s) => s.camera === c.camera)) || null;
+		if (shown !== 0 || !Array.isArray(sources)) return null;
+		const ids = (n) => {
+			const src = sources.find((s) => s && s.kind !== 'external' && s.camera === n);
+			return ((src && src.streams) || []).map((s) => s && s.id)
+				.filter((id) => typeof id === 'number');
+		};
+		const zero = ids(0), first = ids(1);
+		if (!zero.length || !first.length || first.some((id) => zero.indexOf(id) >= 0)) return null;
+		return two[0] || null;
 	}
 
 	// The camera numbers its lenses, and 0 is the wide one it starts with. The
@@ -65,11 +67,12 @@ window.MajesticLens = (function () {
 		const box = $('#mj-lens');
 		if (!box || typeof apiFetch !== 'function') return;
 		const note = $('#mj-lens-note');
+		let cameras = null, sources = null;	// the camera's last answers
 		let entry = null;	// what the control on screen is about
 		let drawn = '';		// camera:lenses it was built for
 		let inputs = [];
 		let busy = false;
-		let asked = false;	// the camera has answered at least once
+		let asked = false;	// the camera has answered both at least once
 		let seq = 0;		// a reading older than the last change is dropped
 		let noteTimer = null;
 
@@ -116,19 +119,29 @@ window.MajesticLens = (function () {
 			});
 		}
 
+		// Which control the picture on screen gets, from what is known now.
+		function settle() {
+			const shown = window.MajesticLiveCamera ? window.MajesticLiveCamera() : 0;
+			entry = entryFor(shown, cameras, sources);
+			draw();
+		}
+
 		function refresh() {
 			if (busy) return Promise.resolve();
 			const mine = ++seq;
 			return Promise.all([
-				apiFetch(URL, { credentials: 'same-origin' })
-					.then((r) => (r.ok ? r.json() : Promise.reject(r))),
+				apiFetch(URL, { credentials: 'same-origin' }).then((r) => {
+					// No such door: a camera with nothing to choose, for good.
+					if (r.status === 404) return { cameras: [] };
+					return r.ok ? r.json() : Promise.reject(r);
+				}),
 				typeof mjSources === 'function' ? mjSources() : null,
-			]).then(([j, sources]) => {
+			]).then(([j, src]) => {
 				if (mine !== seq) return;
-				asked = Array.isArray(sources);
-				const shown = window.MajesticLiveCamera ? window.MajesticLiveCamera() : 0;
-				entry = entryFor(shown, j && j.cameras, sources);
-				draw();
+				cameras = (j && j.cameras) || [];
+				if (Array.isArray(src)) sources = src;
+				asked = !cameras.length || !!sources;
+				settle();
 			}).catch(() => {
 				// Nobody answered, which says nothing about the lenses: leave
 				// what is on screen, and the next reading puts it right.
@@ -142,7 +155,8 @@ window.MajesticLens = (function () {
 			busy = true;
 			seq++;
 			say('');
-			inputs.forEach((i) => { i.disabled = true; });
+			// Back on the lens the camera last named, until it names another.
+			draw();
 			apiFetch(URL + '?camera=' + entry.camera + '&lens=' + n,
 				{ method: 'POST', credentials: 'same-origin' })
 				.then((r) => { if (!r.ok) say(refusal(r.status)); })
@@ -161,7 +175,9 @@ window.MajesticLens = (function () {
 				});
 		}
 
-		window.addEventListener('mj-source-changed', refresh);
+		// At once, from the last answers: until the camera has replied again,
+		// the control of the picture being left would still change its lens.
+		window.addEventListener('mj-source-changed', () => { settle(); refresh(); });
 		document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 		// Only where there is a lens to follow, or no answer yet: a camera with
 		// one lens a sensor, which is nearly all of them, is not asked again.
