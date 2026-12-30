@@ -24,6 +24,10 @@ sender one capture:
 2. `--clip` / `--image` from a caller that knows what it wants;
 3. the page's own switch.
 
+Two more words ahead of or instead of those: `--caption <words>` comes first and
+says what happened, above the page's own message, and `--text` sends stdin with
+no picture at all.
+
 Where the answer is a clip with no file in hand, the sender fetches
 `localhost/video.mp4?pre=N&duration=N`, which holds the muxer up for the life of
 one request — **no card, no recorder, no HLS playlist**, which is the whole point:
@@ -65,7 +69,33 @@ operator's. Four things about it reach beyond that script:
   passes corner and size now — fixed firmware-side — but a hook of somebody's
   own that reads them should read them as x, y, width, height.
 
-**Both notification pages lead with a sentence, written in `www/a/notify.js`.**
+**People, vehicles and line crossings come by a third hook**, and are
+independent of the movement switch: majestic runs `/usr/sbin/event.sh` when a
+person or a vehicle comes into view moving, and for every counting event, and
+`sbin/event-notify.sh` is what that leads to. `event_hook_sync` writes the shim
+under the same rules as the other two. Three things differ from movement:
+
+- **No event is dropped because a send is under way.** Each run writes its event
+  to `/tmp/event-notify/queue` and leaves if another is sending; that one sends
+  what arrived meanwhile as text, since a clip captured then would show what the
+  scene looks like long after.
+- The words are the event's (`door: in`), in the language of the page the sender
+  is set up on. A clip the camera refuses leaves the words, unlike a movement
+  clip: the message is still true without it.
+- Movement and people switched on together can bring two messages about one
+  person. The page says so; neither path asks the other.
+
+**The daily count** is `sbin/count-report <sender>` from root's crontab, at the
+hour the page is set to: the last 24 whole hours of
+`/api/v1/counting/history`, summed per line and zone. With no card the counts
+are in memory, and `since` in that answer is what lets the message say how far
+back they go.
+
+The rows for all of this are in `p/notify.cgi`, shared by the three pages, and
+are drawn only where the camera has counting (which is where it has object
+detection) and the image carries the worker.
+
+**All three notification pages lead with a sentence, written in `www/a/notify.js`.**
 `NotifyStatus.verdict()` is that line — pure, exported, shared by both pages and
 walked by `tests/notify-status.test.js`, because every branch produces a fluent
 confident sentence and a wrong one reads exactly as well as a right one. It is
@@ -81,8 +111,9 @@ govern any page of this shape:
   then fills in the half that needs the camera.
 - **A control that cannot work dims rather than hides**, says why, and links to
   the page that fixes it — a control that vanishes takes its own explanation with
-  it. Movement is the one trigger with a prerequisite, so with the detector off
-  that row dims and the headline drops to *Partly ready*. *When something asks*
+  it. Movement, people, vehicles, lines and the daily count each need something
+  switched on in the camera (`NEEDS` in `notify.js`), so with it off that row dims
+  and the headline drops to *Partly ready*. *When something asks*
   is always in the list, because the webhook links are live the moment the
   service is on and addressed.
 - **A page cannot file its required settings under "you will probably never need

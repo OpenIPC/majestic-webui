@@ -1,0 +1,107 @@
+#!/bin/sh
+#
+# The last 24 hours of counting, as a message: `count-report telegram`.
+#
+# Cron runs it at the hour the notification page is set to. Twenty-four whole
+# hours up to now rather than "today", so a report at eight in the evening
+# leaves nobody out: whoever came after it is in tomorrow's.
+
+URL=localhost/api/v1/counting/history
+
+say() {
+	echo "$1"
+	logger -t count-report "$1" 2>/dev/null
+}
+
+case "$1" in
+telegram) bin='/usr/sbin/telegram' ;;
+ntfy) bin='/usr/bin/ntfy.sh' ;;
+max) bin='/usr/sbin/max' ;;
+*)
+	echo "Usage: $0 telegram|ntfy|max"
+	exit 1
+	;;
+esac
+
+ru=''
+[ "$1" = max ] && ru=1
+
+to=$(($(date +%s) / 3600 * 3600))
+from=$((to - 86400))
+json=$(curl -s -f -m 10 "${URL}?from=${from}&to=$((to - 1))&step=hour") || {
+	say "the camera did not say what it has counted"
+	exit 1
+}
+
+# The answer is majestic's own, and its names hold no quote, bracket or comma,
+# so it is split on its punctuation rather than parsed. In a bucket the lines'
+# objects come first and the zones' after them, each in the order of the names.
+text=$(printf '%s\n' "$json" | awk -v ru="$ru" -v from="$from" '
+	function list(key,   s) {
+		if (!match($0, "\"" key "\":\\[\"[^]]*\\]")) return ""
+		s = substr($0, RSTART + length(key) + 4, RLENGTH - length(key) - 5)
+		gsub(/"/, "", s)
+		return s
+	}
+	function num(s, key) {
+		if (!match(s, "\"" key "\":[0-9]+")) return 0
+		return substr(s, RSTART + length(key) + 3, RLENGTH - length(key) - 3) + 0
+	}
+	{
+		nl = split(list("lines"), line, ",")
+		nz = split(list("zones"), zone, ",")
+		if (!nl && !nz) exit
+		n = split(substr($0, index($0, "\"buckets\":")), b, "\"covered\":")
+		for (i = 2; i <= n; i++) {
+			split(b[i], p, "{")
+			for (j = 1; j <= nl; j++) {
+				ins[j] += num(p[j + 1], "in")
+				outs[j] += num(p[j + 1], "out")
+			}
+			for (j = 1; j <= nz; j++) {
+				came[j] += num(p[nl + j + 1], "entered")
+				m = num(p[nl + j + 1], "peak")
+				if (m > peak[j]) peak[j] = m
+			}
+		}
+		for (i = 1; i <= nl; i++)
+			printf((ru ? "%s: вошли %d, вышли %d\n" : "%s: %d in, %d out\n"), line[i], ins[i], outs[i])
+		for (i = 1; i <= nz; i++)
+			printf((ru ? "%s: зашли %d, одновременно до %d\n" : "%s: %d entered, at most %d at once\n"), zone[i], came[i], peak[i])
+		if (num($0, "otherRules"))
+			print (ru ? "Часы, посчитанные по другим линиям и зонам, не вошли." : "Hours counted under other lines or zones are left out.")
+		if (num($0, "since") > from) print "since " num($0, "since")
+	}')
+
+if [ -z "$text" ]; then
+	say "counting is off, so there is nothing to report"
+	exit 1
+fi
+
+# Without a card the counts live in memory, and a restart took the earlier ones.
+since=$(printf '%s\n' "$text" | sed -n 's/^since \([0-9]*\)$/\1/p')
+text=$(printf '%s\n' "$text" | sed '/^since [0-9]*$/d')
+if [ -n "$since" ]; then
+	when=$(date -d "@$since" +'%F %H:%M')
+	# Begun in the hour still running, which is tomorrow's: a row of zeros would
+	# say nobody came.
+	if [ "$since" -ge "$to" ]; then
+		text="No full hour counted yet."
+		[ -n "$ru" ] && text="Ещё не посчитан ни один полный час."
+	fi
+	if [ -n "$ru" ]; then
+		text="$text
+Подсчёт только с $when: без карты памяти перезапуск его стирает."
+	else
+		text="$text
+Counted only since $when: with no memory card, a restart loses the counts."
+	fi
+fi
+
+head="$(hostname -s), last 24 hours"
+[ -n "$ru" ] && head="$(hostname -s), за сутки"
+
+out=$(printf '%s\n%s\n' "$head" "$text" | "$bin" --text 2>&1) || {
+	say "$1: $out"
+	exit 1
+}

@@ -410,6 +410,41 @@ server.listen(0, '127.0.0.1', async () => {
 		check('exits non-zero', r.status !== 0, 'status ' + r.status);
 	}
 
+	// What event-notify.sh and count-report send with: words of their own ahead
+	// of the usual ones, or words alone.
+	group('all three — what happened, and words alone');
+	{
+		const words = 'door: in\nPerson seen';
+		reset();
+		await run(telegram, ['--caption', words, '--image']);
+		const cap = sent[0] && sent[0].parts && sent[0].parts.caption;
+		check('telegram leads the caption with it', !!cap && cap.body.toString().startsWith(words + '\n'),
+			cap && cap.body.toString());
+		reset();
+		await run(ntfy, ['--caption', words, '--image']);
+		check('ntfy makes it the title, on one line',
+			!!sent[0] && sent[0].headers.title === 'door: in, Person seen',
+			sent[0] && sent[0].headers.title);
+		reset();
+		let r = await run(ntfy, ['--text'], words);
+		check('ntfy posts a text as the body', r.status === 0 && !!sent[0] &&
+			sent[0].body.toString() === words && stills.length === 0,
+			sent[0] && sent[0].body.toString());
+		reset();
+		check('and refuses an empty one', (await run(ntfy, ['--text'], '')).status !== 0 && sent.length === 0);
+
+		const mx = maxRec('max-words');
+		resetMax();
+		await run(mx, ['--caption', words, '--image']);
+		check('MAX leads the message with it, line breaks and all',
+			JSON.parse(lastMsg().body).text.startsWith(words + '\n'), lastMsg().body);
+		resetMax();
+		r = await run(mx, ['--text'], 'say "hi" \\ there\nline two');
+		const body = JSON.parse(lastMsg().body);
+		check('MAX sends a text with nothing uploaded', r.status === 0 && maxUploads.length === 0 &&
+			body.text === 'say "hi" \\ there\nline two' && !body.attachments, lastMsg().body);
+	}
+
 	group('ntfy — a still, with no argument');
 	{
 		reset();
