@@ -24,11 +24,15 @@ const clips = [];
 const asked = [];
 let clipStatus = 200;
 let clipDelay = 0;
+let clipBody = 'CLIP';
+let clipStart = () => {};
+let clipEnd = () => {};
 let history = '';
 const server = http.createServer((req, res) => {
 	if (req.url.startsWith('/video.mp4')) {
 		clips.push(req.url);
-		setTimeout(() => res.writeHead(clipStatus).end('CLIP'), clipDelay);
+		clipStart(req.url);
+		setTimeout(() => { clipEnd(); res.writeHead(clipStatus).end(clipBody); }, clipDelay);
 		return;
 	}
 	asked.push(req.url);
@@ -68,7 +72,7 @@ try {
 		const d = path.join(tmp, 'bb');
 		fs.mkdirSync(d);
 		const bb = execFileSync('sh', ['-c', 'command -v busybox'], { encoding: 'utf8' }).trim();
-		for (const a of ['awk', 'sed', 'cat', 'mkdir', 'rmdir', 'mv', 'rm', 'date', 'sleep']) {
+		for (const a of ['awk', 'sed', 'cat', 'mkdir', 'rmdir', 'mv', 'rm', 'date', 'sleep', 'du', 'cut']) {
 			if (list.includes(a)) fs.symlinkSync(bb, path.join(d, a));
 		}
 		SHELLS.push(['busybox', ['busybox', 'ash'], d + ':']);
@@ -91,10 +95,16 @@ server.listen(0, '127.0.0.1', async () => {
 		['/usr/sbin/max', stub('max')],
 	];
 	const dir = path.join(tmp, 'spool');
+	const meminfo = path.join(tmp, 'meminfo');
+	const memory = (free, cached, shmem) => fs.writeFileSync(meminfo,
+		'MemTotal: 30448 kB\nMemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: ' + cached +
+		' kB\nSwapCached: 0 kB\nShmem: ' + shmem + ' kB\nSwapFree: 0 kB\n');
+	memory(5000, 12000, 1000);
 	const notify = rewrite('sbin/event-notify.sh', [
 		['CONF_DIR=/etc/webui', 'CONF_DIR=' + conf],
 		['DIR=/tmp/event-notify', 'DIR=' + dir],
 		['localhost/video.mp4', cam + '/video.mp4'],
+		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
 	].concat(senders), 'event-notify.sh');
 	const report = rewrite('sbin/count-report',
 		[['URL=localhost', 'URL=' + cam]].concat(senders), 'count-report');
@@ -150,7 +160,7 @@ server.listen(0, '127.0.0.1', async () => {
 		reset({ telegram: ['lines', 'video', 'video_seconds=7'], max: ['lines', 'video', 'video_seconds=7'] });
 		await run(notify, 'out', 'vehicle', 'Въезд');
 		m = messages();
-		check('one capture for both', clips.join() === '/video.mp4?pre=7&duration=7', clips.join());
+		check('one capture for both', clips.join() === '/video.mp4?duration=7', clips.join());
 		check('each in its own language', m.length === 2 && m[0].includes('[Въезд: vehicle out]') &&
 			m[1].includes('[Въезд: выезд]'), m.join('|'));
 		check('and the file is gone afterwards',
@@ -161,6 +171,84 @@ server.listen(0, '127.0.0.1', async () => {
 		m = messages();
 		check('a clip refused leaves the words', m.length === 1 && /\[--text\]\ndoor: in\nlab-cam, /.test(m[0]), m[0]);
 		check('and the log says why', /HTTP 503/.test(log()), log());
+
+		group(name + ' — a clip there is no memory for');
+		reset({ telegram: ['people', 'video'], max: ['people', 'video'] });
+		memory(1100, 13000, 9000);
+		await run(notify, 'object', 'human');
+		m = messages();
+		check('is not asked for', clips.length === 0, clips.join());
+		check('a picture goes instead, to each', m.length === 2 && m.every((x) => x.includes('[--image]')), m.join('|'));
+		check('and the log says why', /too little memory/.test(log()), log());
+		memory(5000, 12000, 1000);
+		reset({ telegram: ['people', 'video'] });
+		clipDelay = 6000;
+		const short = Date.now();
+		const filling = run(notify, 'object', 'human');
+		for (let i = 0; i < 100 && !clips.length; i++) await new Promise((r) => setTimeout(r, 20));
+		memory(1100, 13000, 9000);
+		await filling;
+		m = messages();
+		check('one that runs out is stopped', Date.now() - short < 4000, Date.now() - short);
+		check('and a picture goes instead', m.length === 1 && m[0].includes('[--image]') &&
+			m[0].includes('[Person seen]'), m.join('|'));
+		check('and nothing is left behind', !fs.readdirSync(dir).some((f) => /mp4|short/.test(f)),
+			fs.readdirSync(dir).join());
+		memory(5000, 12000, 1000);
+		clips.length = 0;
+		clipDelay = 0;
+		await run(notify, 'object', 'human');
+		check('the next has its clip again', clips.length === 1, clips.join());
+
+		reset({ telegram: ['people', 'video'] });
+		clipDelay = 300;
+		clipEnd = () => memory(1100, 13000, 9000);
+		await run(notify, 'object', 'human');
+		clipEnd = () => {};
+		m = messages();
+		check('one that filled it at the very end is dropped too', m.length === 1 && m[0].includes('[--image]'), m.join('|'));
+
+		memory(5000, 12000, 1000);
+		reset({ telegram: ['people', 'video', 'video_seconds=30'], max: ['people', 'video', 'video_seconds=5'] });
+		clipDelay = 1500;
+		clipStart = (url) => (/=30/.test(url) ? memory(1100, 13000, 9000) : 0);
+		const two = run(notify, 'object', 'human');
+		for (let i = 0; i < 200 && !messages().length; i++) await new Promise((r) => setTimeout(r, 20));
+		await two;
+		m = messages();
+		check('with too little left, both get a picture', m.length === 2 && m.every((x) => x.includes('[--image]')), m.join('|'));
+		memory(5000, 12000, 1000);
+		reset({ telegram: ['people', 'video', 'video_seconds=30'], max: ['people', 'video', 'video_seconds=5'] });
+		clipDelay = 200;
+		clipStart = (url) => (/=30/.test(url) ? memory(1100, 13000, 9000) : 0);
+		const stubbed = fs.readFileSync(path.join(tmp, 'telegram'), 'utf8');
+		exe(path.join(tmp, 'telegram'), stubbed + 'cp ' + meminfo + '.roomy ' + meminfo + '\n');
+		memory(5000, 12000, 1000);
+		fs.copyFileSync(meminfo, meminfo + '.roomy');
+		await run(notify, 'object', 'human');
+		clipStart = () => {};
+		exe(path.join(tmp, 'telegram'), stubbed);
+		m = messages();
+		check('a shorter one that fits is still sent', m.length === 2 && m[0].includes('[--image]') &&
+			/clip-5\.mp4\]/.test(m[1]), m.join('|'));
+
+		// No Shmem to go by: the cache looks full of room and is the clip.
+		memory(1000, 9000, 0);
+		reset({ telegram: ['people', 'video'] });
+		clipDelay = 100;
+		clipBody = Buffer.alloc(5 * 1024 * 1024, 1);
+		await run(notify, 'object', 'human');
+		clipBody = 'CLIP';
+		m = messages();
+		check('where /tmp is not counted, the clip is', m.length === 1 && m[0].includes('[--image]'), m.join('|'));
+		memory(5000, 12000, 1000);
+
+		reset({ telegram: ['people', 'video'] });
+		clipDelay = 0;
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(path.join(dir, 'clip-10.mp4'), 'half of another');
+		await run(notify, 'object', 'human');
+		check('what a dead worker recorded is not sent', clips.length === 1, clips.join());
 
 		group(name + ' — events during a send');
 		reset({ telegram: ['people', 'lines', 'video', 'video_seconds=5'] });
