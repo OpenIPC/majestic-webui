@@ -1297,7 +1297,7 @@ fi
 		    lease left its servers behind. After that everything that needs a
 		    name fails, each with an error of its own that does not say DNS.
 		    network.js follows the field; this decides the state on arrival. %>
-		<p class="mj-card-note text-warning" id="ip-nodns-note"<% [ "$network_dhcp" != "true" ] && [ -z "$network_nameserver" ] || printf ' hidden' %>>No DNS server is set. <% [ "$(echo "$network_list" | wc -w)" -gt 1 ] && printf 'Unless another connection supplies one, the' || printf 'The' %> camera cannot look up names, so clock sync, firmware updates and Telegram will not work. Your router's address usually works here.</p>
+		<p class="mj-card-note text-warning" id="ip-nodns-note"<% [ "$network_dhcp" != "true" ] && [ -z "$network_nameserver" ] || printf ' hidden' %>>No DNS server is set. Unless another connection supplies one, the camera cannot look up names after a restart, so clock sync, online firmware updates and Telegram will not work. Your router's address usually works here.</p>
 	</div></div>
 	</div>
 
