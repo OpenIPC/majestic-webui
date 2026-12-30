@@ -611,6 +611,10 @@
 	// inherit assumptions nobody checked. Each site below says which kind it
 	// means; the three that are not mechanical are called out where they are.
 	let player = null, liveKind = null;
+	// The source of the picture on screen. `camera` is the one asked for, and
+	// between a press of another source and its first picture they differ.
+	let liveCamera = 0;
+	function otherSource() { return !!swap.playing() && liveCamera !== camera; }
 	// Carried across a transport switch, because a new player starts from its
 	// defaults and the user's choices should outlive the machinery.
 	let stream = 0, audioOn = false, vol = 1;
@@ -1249,6 +1253,7 @@
 			hideTapPlay();
 			player = swap.player();
 			liveKind = kind;
+			liveCamera = camera;
 			liveEl = swap.element();
 			// From what is playing rather than from what was clicked: a retry
 			// out of the fallback starts the chain from the preferred
@@ -1335,7 +1340,7 @@
 				// one place now (MajesticTransport.durable), asked here and by
 				// the live-player branch below (#402).
 				if (MajesticTransport.durable(state)) rememberDemotion();
-			} else if (swap.playing() === 'webrtc') {
+			} else if (swap.playing() === 'webrtc' && !otherSource()) {
 				reflectTransport('webrtc');
 				rememberTransport('webrtc');
 			}
@@ -1350,7 +1355,11 @@
 			// had stopped the swap, so there was no live player and every
 			// failure arrived as onExhausted. Now there is one, and the
 			// intention has to be stated.
-			if (liveKind === 'multipart' && fellToMultipart) {
+			//
+			// The other exception is a picture of another source. Keeping it
+			// is not keeping what the viewer had: they pressed another camera,
+			// and would be left watching this one under that one's name.
+			if ((liveKind === 'multipart' && fellToMultipart) || otherSource()) {
 				chain.next(kind, why);
 			}
 		},
@@ -1468,7 +1477,10 @@
 		// the chain — and only when this SOURCE has an MJPEG stream to serve:
 		// offering an <img> a URL the camera answers with nothing would trade a
 		// clear explanation for a broken image icon.
-		if (kind !== 'multipart' && liveKind !== 'multipart' &&
+		//
+		// An MJPEG picture of the source being left is not that rung.
+		const onFloor = liveKind === 'multipart' && !otherSource();
+		if (kind !== 'multipart' && !onFloor &&
 			MajesticTransport.multipartRungFor(mjpegStreamOf(camera))) {
 			// Why we are here, kept for the promotion. A viewer handed the
 			// MJPEG picture in place of the one they asked for is owed the
@@ -1484,7 +1496,7 @@
 		// they have and put the explanation back — taking a picture away in
 		// exchange for a sentence about why there is none is the wrong trade,
 		// and the sentence would be false anyway.
-		if (liveKind === 'multipart' && swap.playing() === 'multipart') {
+		if (onFloor && swap.playing() === 'multipart') {
 			fellToMultipart = detail || fellToMultipart || 'unknown';
 			showStageMsg('fallback', fallbackSentence(fellToMultipart) +
 				' Showing the MJPEG stream.');
