@@ -129,8 +129,16 @@ does **not** share that markup — its live tab is built client-side by
 **Settings-free by design.** It is the page every user of the future multi-user
 system gets, read-only, so nothing on it changes the camera — no night/IR/light
 toggles (those are `wireNightToggles` in mj-settings' Live section), no control
-panels. The one exception is the PTZ pad: steering, not configuration. Every
-setting belongs under `camera.cgi` only.
+panels. The exceptions are the PTZ pad and the choice of a moving head's lens:
+steering, not configuration. Every setting belongs under `camera.cgi` only.
+
+**`preview-lens.js` changes between two lenses on one video input**
+(OpenIPC/majestic#496), beside the Source chooser and only where
+`/api/v1/lens` names a camera with two. They are one camera, so neither is a
+source of its own. The control is there on that camera and on a combined picture
+that contains it, not on the other sensor's. It lights what the camera answers,
+never what was pressed, and asks again every ten seconds, because another viewer
+or a restart can change the lens.
 
 **The picture, and nothing else.** `live.cgi` sets `full_bleed=1`, which asks
 `p/header.cgi`/`p/footer.cgi` for a page with no container, card, status strip or

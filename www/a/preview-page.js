@@ -2224,6 +2224,11 @@
 
 	function reflectSource() {
 		sourceInputs.forEach((el) => { el.checked = el.__cam === camera; });
+		// Announced rather than called, like mj-stream-changed: the listener is
+		// optional and this file must not learn what it does.
+		try {
+			window.dispatchEvent(new CustomEvent('mj-source-changed'));
+		} catch (e) {}
 	}
 
 	function buildSourceChooser() {
