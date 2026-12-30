@@ -257,6 +257,11 @@ server.listen(0, '127.0.0.1', async () => {
 			check(what + ' is not a row of zeros either', /Counting did not run/.test(m) && !/door/.test(m), m);
 		}
 		reset({});
+		history = answer('"otherRules":5').replace(/"buckets":\[.*\],"other/, '"buckets":[],"other');
+		await run(report, 'telegram');
+		m = messages()[0] || '';
+		check('hours under other lines alone did run', /left out/.test(m) && !/did not run|door/.test(m), m);
+		reset({});
 		history = '{"step":"hour","rules":"","dwellEdges":[],"lines":[],"zones":[],"buckets":[],"otherRules":0}';
 		r = await run(report, 'telegram');
 		check('counting off sends nothing and says so', r.status === 1 && messages().length === 0 &&

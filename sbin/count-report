@@ -67,7 +67,8 @@ text=$(printf '%s\n' "$json" | awk -v ru="$ru" -v from="$from" '
 		}
 		# Zeros would say that somebody looked and nobody came.
 		if (!covered) {
-			print (ru ? "Подсчёт не работал: ничего не двигалось, либо камера или подсчёт были выключены." : "Counting did not run: nothing moved, or the camera or counting was off.")
+			if (!num($0, "otherRules"))
+				print (ru ? "Подсчёт не работал: ничего не двигалось, либо камера или подсчёт были выключены." : "Counting did not run: nothing moved, or the camera or counting was off.")
 			nl = nz = 0
 		}
 		for (i = 1; i <= nl; i++)
