@@ -50,7 +50,19 @@ event_row() {
 }
 
 event_rows() {
-	event_offered || return 0
+	# Not offered can be a camera that has not answered yet, just after a
+	# restart. What was chosen goes round with the form, or saving anything else
+	# on the page would switch it off.
+	if ! event_offered; then
+		for _k in people vehicles lines report; do
+			eval "_v=\$${1}_${_k}"
+			[ "$_v" = true ] || _v=false
+			echo "<input type=\"hidden\" name=\"$1_$_k\" value=\"$_v\">"
+		done
+		eval "_h=\$${1}_report_hour"
+		echo "<input type=\"hidden\" name=\"$1_report_hour\" value=\"$(event_hour "$_h")\">"
+		return 0
+	fi
 	eval "_h=\$${1}_report_hour"
 	_h=$(event_hour "$_h")
 	_opts=''

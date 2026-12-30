@@ -186,6 +186,29 @@ server.listen(0, '127.0.0.1', async () => {
 		fs.writeFileSync(path.join(dir, 'queue'), 'object human \n');
 		await run(notify, 'object', 'human');
 		check('what it left is sent with the next', /Person seen ×2/.test(messages().join()), messages().join('|'));
+		reset({ telegram: ['people', 'lines'] });
+		fs.mkdirSync(path.join(dir, 'lock'), { recursive: true });
+		fs.writeFileSync(path.join(dir, 'lock', 'pid'), '4194999\n');
+		fs.writeFileSync(path.join(dir, 'batch'), 'in human door\n');
+		await run(notify, 'object', 'human');
+		m = messages();
+		check('and so is what it was in the middle of', m.length === 1 && /door: in/.test(m[0]) &&
+			/Person seen/.test(m[0]), m.join('|'));
+		check('and nothing is left of it', !fs.readdirSync(dir).some((f) => /lock|batch/.test(f)),
+			fs.readdirSync(dir).join());
+
+		group(name + ' — an event written as the batch is taken');
+		reset({ telegram: ['people', 'lines', 'video', 'video_seconds=5'] });
+		clipDelay = 700;
+		const taken = run(notify, 'object', 'human');
+		for (let i = 0; i < 100 && !clips.length; i++) await new Promise((r) => setTimeout(r, 20));
+		fs.appendFileSync(path.join(dir, 'batch'), 'out human door\n');
+		await taken;
+		m = messages();
+		check('goes out next, and once', m.length === 2 && !/door/.test(m[0]) && /door: out/.test(m[1]) &&
+			!/×/.test(m[1]), m.join('|'));
+
+		reset({ telegram: ['people'] });
 		fs.writeFileSync(path.join(tmp, 'refuse'), '');
 		const bad = await run(notify, 'object', 'human');
 		check('a refusal is an exit status and a line in the log', bad.status === 1 && /telegram:/.test(log()), log());
@@ -225,6 +248,14 @@ server.listen(0, '127.0.0.1', async () => {
 		history = answer('"otherRules":0,"since":' + (now - 864000));
 		await run(report, 'ntfy');
 		check('a start before the 24 hours is no news', !/since/.test(messages()[0] || 'since'), messages()[0]);
+		for (const [what, buckets] of [['no hour', ''], ['hours nobody watched',
+			hour(1, [0, 0], [0, 0], [0, 0]).replace('3600', '0')]]) {
+			reset({});
+			history = answer('"otherRules":0').replace(/"buckets":\[.*\],"other/, '"buckets":[' + buckets + '],"other');
+			await run(report, 'telegram');
+			m = messages()[0] || '';
+			check(what + ' is not a row of zeros either', /Counting did not run/.test(m) && !/door/.test(m), m);
+		}
 		reset({});
 		history = '{"step":"hour","rules":"","dwellEdges":[],"lines":[],"zones":[],"buckets":[],"otherRules":0}';
 		r = await run(report, 'telegram');

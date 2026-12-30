@@ -963,7 +963,7 @@ event_hook_sync() {
 count_report_sync() {
 	sed -i "\\#/usr/sbin/count-report $1\$#d" /etc/crontabs/root
 	eval "_cr_on=\$${1}_enabled\$${1}_report; _cr_hour=\$${1}_report_hour"
-	[ "$_cr_on" = truetrue ] || return 0
+	[ "$_cr_on" = truetrue ] && [ -x "$event_hook_worker" ] || return 0
 	case "$_cr_hour" in
 	[0-9] | 1[0-9] | 2[0-3]) ;;
 	*) _cr_hour=20 ;;

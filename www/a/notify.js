@@ -73,8 +73,10 @@
 		peopleOff: 'The camera is not watching for people, so this cannot happen.',
 		vehiclesOff: 'The camera is not watching for vehicles, so this cannot ' +
 			'happen.',
-		linesOff: 'Counting is off, or no line is drawn, so this cannot happen.',
-		reportOff: 'Counting is off, so there is nothing to report.',
+		linesOff: 'Object detection or counting is off, or no line is drawn, ' +
+			'so this cannot happen.',
+		reportOff: 'Object detection or counting is off, so there is nothing to ' +
+			'report.',
 		eventUnknown: 'The camera did not answer when it was asked whether it ' +
 			'is watching for this, so it may not happen.',
 		switchItOn: 'Switch it on',
@@ -124,22 +126,22 @@
 	 * there leaves its answer undefined, which accuses nobody. */
 	function watching(c, get) {
 		var od = get(c, 'objectDetect.enabled');
-		var on = get(c, 'counting.enabled');
 		function both(a, b) {
 			if (a === false || b === false) {
 				return false;
 			}
 			return a === undefined || b === undefined ? undefined : true;
 		}
+		/* Counting counts what object detection sees. */
+		var counting = both(od, get(c, 'counting.enabled'));
 		return {
 			known: true,
 			motionDetect: get(c, 'motionDetect.enabled') === true,
 			people: both(od, get(c, 'objectDetect.people')),
 			vehicles: both(od, get(c, 'objectDetect.vehicles')),
-			counting: on === undefined ? undefined : on === true,
-			lines: on === undefined ? undefined
-				/* None is an empty string or an empty list. */
-				: on === true && (get(c, 'counting.lines') || '').length > 0
+			counting: counting,
+			/* None is an empty string or an empty list. */
+			lines: counting && (get(c, 'counting.lines') || '').length > 0
 		};
 	}
 
@@ -333,7 +335,8 @@
 			String(was.seconds) !== String(now.seconds) ||
 			was.clips !== now.triggers.motion ||
 			['people', 'vehicles', 'lines', 'report'].some(function (k) {
-				return !!was[k] !== now.triggers[k];
+				/* Not drawn, it goes round with the form as it was. */
+				return !!el(cfg.key + '_' + k) && !!was[k] !== now.triggers[k];
 			}) ||
 			(!!el(cfg.key + '_report_hour') &&
 				String(was.reportHour) !== val(cfg.key + '_report_hour')) ||

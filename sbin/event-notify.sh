@@ -166,10 +166,23 @@ take() {
 		_held=$(cat "$DIR/lock/pid" 2>/dev/null)
 		[ -n "$_held" ] || return 1
 		kill -0 "$_held" 2>/dev/null && return 1
-		drop
+		# Renamed before it is removed: of two runs that both saw the dead
+		# holder, the second must not remove the lock the first has just taken.
+		mv "$DIR/lock" "$DIR/lock.$$" 2>/dev/null || return 1
+		if [ "$(cat "$DIR/lock.$$/pid" 2>/dev/null)" != "$_held" ]; then
+			mv "$DIR/lock.$$" "$DIR/lock" 2>/dev/null
+			return 1
+		fi
+		rm -f "$DIR/lock.$$/pid"
+		rmdir "$DIR/lock.$$"
 		mkdir "$DIR/lock" 2>/dev/null || return 1
 	fi
 	echo $$ > "$DIR/lock/pid"
+	# A batch still here is one whose sender died before it was done.
+	if [ -e "$DIR/batch" ]; then
+		cat "$DIR/batch" >> "$DIR/queue"
+		rm -f "$DIR/batch"
+	fi
 }
 
 sw=$(switch_of "$1" "$2") || exit 0
@@ -190,9 +203,14 @@ kind=media
 while [ -s "$DIR/queue" ]; do
 	take || exit 0
 	while [ -s "$DIR/queue" ]; do
-		mv "$DIR/queue" "$DIR/now"
+		mv "$DIR/queue" "$DIR/batch"
+		cat "$DIR/batch" > "$DIR/now"
 		send "$kind"
 		kind=text
+		# A run that had the queue open when it was renamed wrote its event
+		# into the batch, perhaps after the copy was made.
+		sed "1,$(wc -l < "$DIR/now")d" "$DIR/batch" >> "$DIR/queue"
+		rm -f "$DIR/batch"
 		# A busy door is one message every few seconds, not one a person.
 		[ -s "$DIR/queue" ] && sleep 3
 	done

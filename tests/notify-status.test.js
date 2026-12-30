@@ -147,9 +147,13 @@ group('people, vehicles, lines and the daily count');
 	const off = ask({ triggers: all, camera: cam({ motionDetect: { enabled: true },
 		objectDetect: { enabled: false, people: true }, counting: { enabled: true, lines: '' } }) });
 	check('the detector off names people and vehicles', !!off.why.people && !!off.why.vehicles, JSON.stringify(off.why));
-	check('no line drawn names the crossings but not the count', !!off.why.lines && !off.why.report);
-	check('and only what works is promised', off.level === 'warn' &&
-		off.when === 'with a daily count and when something asks', off.when);
+	check('and what is counted from them', !!off.why.lines && !!off.why.report, JSON.stringify(off.why));
+	check('and only what works is promised', off.level === 'warn' && off.when === 'when something asks', off.when);
+
+	const none = ask({ triggers: all, camera: cam({ objectDetect: { enabled: true, people: true, vehicles: true },
+		counting: { enabled: true, lines: '' } }) });
+	check('no line drawn names the crossings but not the count', !!none.why.lines && !none.why.report,
+		JSON.stringify(none.why));
 
 	const bare = ask({ triggers: all, camera: cam({ motionDetect: { enabled: true } }) });
 	check('a camera that does not mention them is not accused', !bare.why.people && !bare.why.lines,
