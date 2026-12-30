@@ -21,8 +21,10 @@
 CONF_DIR=/etc/webui
 DIR=/tmp/event-notify
 MEMINFO=/proc/meminfo
-# Kilobytes the camera keeps for itself while a clip is held.
-SPARE=6144
+# Kilobytes that must be left for a clip to go on or a picture to be taken. A
+# picture is 50 KB to send and several megabytes to make: on an emulated T31N
+# at 1080p one asked for with 3.5 MB left hung the camera.
+SPARE=8192
 
 # The same list, in the same order, as sbin/motion-notify.sh, which says why it
 # is repeated; tools/lint-templates.sh fails the build when they disagree.
@@ -181,9 +183,13 @@ send() {
 				if [ -z "$_file" ]; then
 					_how=text
 					[ -e "$DIR/clip-$_secs.mp4.short" ] && _how=image &&
-						say "${_name}: too little memory for a clip of ${_secs} s, sending a picture"
+						say "${_name}: too little memory for a clip of ${_secs} s"
 				fi
 			fi
+		fi
+		if [ "$_how" = image ] && ! roomy ''; then
+			say "${_name}: too little memory for a picture, sending the text alone"
+			_how=text
 		fi
 		case "$_how" in
 		clip) _out=$("$_prog" --caption "$_msg" "$_file" 2>&1) ;;

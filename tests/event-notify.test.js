@@ -27,11 +27,13 @@ let clipDelay = 0;
 let clipBody = 'CLIP';
 let clipStart = () => {};
 let clipEnd = () => {};
+let clipDropped = () => {};
 let history = '';
 const server = http.createServer((req, res) => {
 	if (req.url.startsWith('/video.mp4')) {
 		clips.push(req.url);
 		clipStart(req.url);
+		res.on('close', () => { if (!res.writableFinished) clipDropped(); });
 		setTimeout(() => { clipEnd(); res.writeHead(clipStatus).end(clipBody); }, clipDelay);
 		return;
 	}
@@ -178,19 +180,26 @@ server.listen(0, '127.0.0.1', async () => {
 		await run(notify, 'object', 'human');
 		m = messages();
 		check('is not asked for', clips.length === 0, clips.join());
-		check('a picture goes instead, to each', m.length === 2 && m.every((x) => x.includes('[--image]')), m.join('|'));
-		check('and the log says why', /too little memory/.test(log()), log());
+		check('nor a picture, which takes megabytes to make', m.length === 2 &&
+			m.every((x) => x.includes('[--text]')), m.join('|'));
+		check('and the log says why', /memory for a clip/.test(log()) && /memory for a picture/.test(log()), log());
+		reset({ telegram: ['people'] });
+		await run(notify, 'object', 'human');
+		m = messages();
+		check('also where no clip is asked for', m.length === 1 && m[0].includes('[--text]\nPerson seen'), m.join('|'));
 		memory(5000, 12000, 1000);
 		reset({ telegram: ['people', 'video'] });
 		clipDelay = 6000;
 		const short = Date.now();
 		const filling = run(notify, 'object', 'human');
 		for (let i = 0; i < 100 && !clips.length; i++) await new Promise((r) => setTimeout(r, 20));
+		clipDropped = () => memory(5000, 12000, 1000);
 		memory(1100, 13000, 9000);
 		await filling;
+		clipDropped = () => {};
 		m = messages();
 		check('one that runs out is stopped', Date.now() - short < 4000, Date.now() - short);
-		check('and a picture goes instead', m.length === 1 && m[0].includes('[--image]') &&
+		check('and a picture goes instead, in the memory it gave back', m.length === 1 && m[0].includes('[--image]') &&
 			m[0].includes('[Person seen]'), m.join('|'));
 		check('and nothing is left behind', !fs.readdirSync(dir).some((f) => /mp4|short/.test(f)),
 			fs.readdirSync(dir).join());
@@ -206,7 +215,7 @@ server.listen(0, '127.0.0.1', async () => {
 		await run(notify, 'object', 'human');
 		clipEnd = () => {};
 		m = messages();
-		check('one that filled it at the very end is dropped too', m.length === 1 && m[0].includes('[--image]'), m.join('|'));
+		check('one that filled it at the very end is dropped too', m.length === 1 && !/mp4/.test(m[0]), m.join('|'));
 
 		memory(5000, 12000, 1000);
 		reset({ telegram: ['people', 'video', 'video_seconds=30'], max: ['people', 'video', 'video_seconds=5'] });
@@ -216,7 +225,7 @@ server.listen(0, '127.0.0.1', async () => {
 		for (let i = 0; i < 200 && !messages().length; i++) await new Promise((r) => setTimeout(r, 20));
 		await two;
 		m = messages();
-		check('with too little left, both get a picture', m.length === 2 && m.every((x) => x.includes('[--image]')), m.join('|'));
+		check('with too little left, both get the words', m.length === 2 && m.every((x) => x.includes('[--text]')), m.join('|'));
 		memory(5000, 12000, 1000);
 		reset({ telegram: ['people', 'video', 'video_seconds=30'], max: ['people', 'video', 'video_seconds=5'] });
 		clipDelay = 200;
@@ -229,11 +238,11 @@ server.listen(0, '127.0.0.1', async () => {
 		clipStart = () => {};
 		exe(path.join(tmp, 'telegram'), stubbed);
 		m = messages();
-		check('a shorter one that fits is still sent', m.length === 2 && m[0].includes('[--image]') &&
+		check('a shorter one that fits is still sent', m.length === 2 && m[0].includes('[--text]') &&
 			/clip-5\.mp4\]/.test(m[1]), m.join('|'));
 
 		// No Shmem to go by: the cache looks full of room and is the clip.
-		memory(1000, 9000, 0);
+		memory(1000, 11000, 0);
 		reset({ telegram: ['people', 'video'] });
 		clipDelay = 100;
 		clipBody = Buffer.alloc(5 * 1024 * 1024, 1);
