@@ -41,6 +41,14 @@
 		});
 		const note = $('#ip-auto-note');
 		if (note) note.hidden = !on;
+		noDns();
+	}
+
+	// Manual with an empty DNS field, said while it is being filled in: the
+	// save is allowed, since a camera on a closed network needs no names.
+	function noDns() {
+		const note = $('#ip-nodns-note'), dns = $('#network_nameserver');
+		if (note && dns) note.hidden = (auto && auto.checked) || dns.value.trim() !== '';
 	}
 
 	function scan() {
@@ -87,6 +95,8 @@
 
 	if (auto) auto.addEventListener('change', toggleStatic);
 	if (manual) manual.addEventListener('change', toggleStatic);
+	const dnsField = $('#network_nameserver');
+	if (dnsField) dnsField.addEventListener('input', noDns);
 	const scanBtn = $('#wifi-scan');
 	if (scanBtn) scanBtn.addEventListener('click', scan);
 	const sel = $('#wifi-results');
