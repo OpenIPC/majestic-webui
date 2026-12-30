@@ -102,11 +102,14 @@ server.listen(0, '127.0.0.1', async () => {
 		'MemTotal: 30448 kB\nMemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: ' + cached +
 		' kB\nSwapCached: 0 kB\nShmem: ' + shmem + ' kB\nSwapFree: 0 kB\n');
 	memory(5000, 12000, 1000);
+	const record = rewrite('sbin/record-clip', [
+		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		['localhost/video.mp4', cam + '/video.mp4'],
+	], 'record-clip');
 	const notify = rewrite('sbin/event-notify.sh', [
 		['CONF_DIR=/etc/webui', 'CONF_DIR=' + conf],
 		['DIR=/tmp/event-notify', 'DIR=' + dir],
-		['localhost/video.mp4', cam + '/video.mp4'],
-		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		['RECORD=/usr/sbin/record-clip', 'RECORD=' + record],
 	].concat(senders), 'event-notify.sh');
 	const report = rewrite('sbin/count-report',
 		[['URL=localhost', 'URL=' + cam]].concat(senders), 'count-report');
@@ -358,6 +361,12 @@ server.listen(0, '127.0.0.1', async () => {
 		await run(report, 'telegram');
 		m = messages()[0] || '';
 		check('hours under other lines alone did run', /left out/.test(m) && !/did not run|door/.test(m), m);
+		reset({});
+		history = '{"step":"hour","rules":"1","dwellEdges":[10],"lines":["a","b","c"],"only":["","in","out"],"zones":[],' +
+			'"buckets":[{"t":1,"covered":3600,"lines":[{"in":1,"out":2},{"in":3,"out":0},{"in":0,"out":4}],"zones":[]}],"otherRules":0}';
+		await run(report, 'telegram');
+		m = messages()[0] || '';
+		check('a direction that is not counted is not a zero', /a: 1 in, 2 out\nb: 3 in\nc: 4 out/.test(m), m);
 		reset({});
 		history = '{"step":"hour","rules":"","dwellEdges":[],"lines":[],"zones":[],"buckets":[],"otherRules":0}';
 		r = await run(report, 'telegram');

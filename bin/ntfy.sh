@@ -110,63 +110,28 @@ elif [ -n "$1" ]; then
     esac
 elif [ "$mode" = "clip" ] ||
     { [ "$mode" = "config" ] && [ "$ntfy_video" = "true" ]; }; then
-    # The camera records this one itself. It needs no card and no recorder --
-    # /video.mp4 holds the muxer up for as long as this request is open and
-    # gives it back afterwards -- so it is the one way a camera with no
-    # storage can push what it saw rather than what it can see now.
-    #
-    # ?pre= asks for the seconds BEFORE the request as well, and is usually
-    # answered with none. The camera holds a run-up only while another
-    # request that asked for one is open -- in practice another send still
-    # running -- so a lone one starts at the trigger. Watching the Live page
-    # does not make one: that is WebRTC or MSE, and neither asks this
-    # endpoint for anything. Measured on an hi3516ev300, a second send six
-    # seconds into a ten-second capture opened four seconds earlier than it
-    # was started; the first got nothing. The response says which, and so
-    # does the line printed below.
-    #
-    # The deadline is the clip plus half a minute: ?duration= counts media
-    # rather than wall clock, the first fragment can be a GOP away, and the
-    # cut lands on a whole fragment after that.
+    # record-clip has the camera record it, and stops where memory runs short.
     snapshot=$workdir/${filename}.mp4
     content_type="video/mp4"
-    http=$(curl --silent --show-error \
-        --max-time $((clip_seconds + 30)) \
-        --dump-header "$workdir/clip.head" \
-        --output "$snapshot" --write-out '%{http_code}' \
-        "localhost/video.mp4?pre=${clip_seconds}&duration=${clip_seconds}")
-    rc=$?
-
-    # Three ways this is not a clip, and the first is the one a status line
-    # cannot show. curl writes the code it was given the moment the headers
-    # arrive, so a transfer that stalls, resets or runs into the deadline
-    # after a 200 leaves a partial file behind a successful-looking status.
-    # Its own exit status is what says the body arrived whole, and a
-    # half-written video is worse than no video: it plays, up to the point
-    # where it stops, and nothing about it says it was cut.
-    #
-    # An empty 200 is a refusal too -- a reply that ends before it carries a
-    # fragment is the shape a torn-down pipeline leaves behind.
-    if [ "$rc" -ne 0 ]; then
-        echo "The clip did not arrive whole (curl exit ${rc})"
+    why=$(/usr/sbin/record-clip "$clip_seconds" "$snapshot")
+    case $? in
+    0) echo "Recorded ${clip_seconds}s" ;;
+    2)
+        # A picture instead, where there is memory to make one.
+        echo "$why"
+        /usr/sbin/record-clip --room || exit 1
+        snapshot=''
+        ;;
+    *)
+        echo "$why"
         exit 1
-    fi
-    if [ "$http" != "200" ] || [ ! -s "$snapshot" ]; then
-        echo "The camera would not record a clip (HTTP ${http:-none})"
-        exit 1
-    fi
-
-    # The camera says how much of the clip came from before the request. An
-    # ABSENT header is not a run-up of zero -- it is a camera that did not
-    # say -- so the sentence loses the clause rather than inventing a figure.
-    run_up=$(sed -n 's/^[Xx]-[Pp]re[Rr]oll-[Ss]econds:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-        "$workdir/clip.head")
-    if [ -n "$run_up" ]; then
-        echo "Recorded ${clip_seconds}s, run-up ${run_up}s"
-    else
-        echo "Recorded ${clip_seconds}s"
-    fi
+        ;;
+    esac
 else
+    snapshot=''
+fi
+
+if [ "$mode" != text ] && [ -z "$snapshot" ]; then
     # Format verification (HEIF or JPG)
     if [ "$ntfy_heif" = "true" ]; then
         snapshot=$workdir/${filename}.heif

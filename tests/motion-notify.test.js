@@ -70,6 +70,13 @@ const server = http.createServer((req, res) => {
 
 	if (url === '/video.mp4') {
 		clips.push(req.url);
+		if (clipPlan.onAsk) {
+			res.writeHead(200, { 'Content-Type': 'video/mp4' });
+			res.write(clipPlan.body);
+			res.on('close', clipPlan.onDrop);
+			clipPlan.onAsk();
+			return;
+		}
 		if (clipPlan.truncate) {
 			res.writeHead(200, {
 				'Content-Type': 'video/mp4',
@@ -179,11 +186,20 @@ server.listen(0, '127.0.0.1', async () => {
 	const mx = sender('max-stub', 0);
 	const mxFails = sender('max-fails', 1);
 
+	const meminfo = path.join(tmp, 'meminfo');
+	const memory = (free) => fs.writeFileSync(meminfo,
+		'MemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: 0 kB\nShmem: 1 kB\n');
+	memory(20000);
+	const record = rewrite('sbin/record-clip', [
+		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		['localhost/video.mp4', '127.0.0.1:' + port + '/video.mp4'],
+	], 'record-clip');
+
 	const build = (opts) => rewrite('sbin/motion-notify.sh', [
 		['CONF_DIR=/etc/webui', 'CONF_DIR=' + conf],
 		['MJ_SH=/var/www/cgi-bin/p/majestic.sh', 'MJ_SH=' + ((opts || {}).mj === false ? '/nonexistent' : mjsh)],
 		['LOCK=/tmp/motion-notify.lock', 'LOCK=' + lock],
-		['localhost/video.mp4', '127.0.0.1:' + port + '/video.mp4'],
+		['RECORD=/usr/sbin/record-clip', 'RECORD=' + record],
 		['localhost/metrics/records', '127.0.0.1:' + port + '/metrics/records'],
 		['/usr/sbin/telegram', (opts || {}).tg || tg],
 		['/usr/bin/ntfy.sh', nf],
@@ -207,6 +223,12 @@ server.listen(0, '127.0.0.1', async () => {
 		clipPlan = { status: 200, body: CLIP, truncate: false };
 	};
 
+	const all3 = (tgs, nfs, mxs) => {
+		writeConf('telegram', ['telegram_enabled="true"', 'telegram_clips="true"', 'telegram_video_seconds="' + tgs + '"']);
+		writeConf('ntfy', ['ntfy_enabled="true"', 'ntfy_clips="true"', 'ntfy_video_seconds="' + nfs + '"']);
+		writeConf('max', ['max_enabled="true"', 'max_clips="true"', 'max_video_seconds="' + mxs + '"']);
+	};
+
 	const both = () => {
 		writeConf('telegram', ['telegram_enabled="true"', 'telegram_clips="true"', 'telegram_video_seconds="10"']);
 		writeConf('ntfy', ['ntfy_enabled="true"', 'ntfy_clips="true"', 'ntfy_video_seconds="15"']);
@@ -220,7 +242,7 @@ server.listen(0, '127.0.0.1', async () => {
 		const r = await run(build());
 		const out = sentLines();
 		check('asked the camera once', clips.length === 1, clips.join(','));
-		check('for that length', clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+		check('for that length', clips[0] === '/video.mp4?duration=10', clips[0]);
 		check('handed it to both senders', out.length === 2, JSON.stringify(out));
 		check('and handed them the same file',
 			out.length === 2 && out[0].file === out[1].file,
@@ -241,8 +263,8 @@ server.listen(0, '127.0.0.1', async () => {
 		const out = sentLines();
 		check('asked the camera twice', clips.length === 2, clips.join(','));
 		check('each for what its own page promised',
-			clips.includes('/video.mp4?pre=10&duration=10') &&
-			clips.includes('/video.mp4?pre=15&duration=15'), clips.join(','));
+			clips.includes('/video.mp4?duration=10') &&
+			clips.includes('/video.mp4?duration=15'), clips.join(','));
 		check('one clip each', out.length === 2, JSON.stringify(out));
 		check('and they are different files',
 			out.length === 2 && out[0].file !== out[1].file,
@@ -364,7 +386,7 @@ server.listen(0, '127.0.0.1', async () => {
 		writeConf('ntfy', ['ntfy_enabled="false"', 'ntfy_clips="true"', 'ntfy_video_seconds="60"']);
 		await run(build());
 		check('asks for the wanting sender\'s length',
-			clips[0] === '/video.mp4?pre=30&duration=30', clips[0]);
+			clips[0] === '/video.mp4?duration=30', clips[0]);
 		check('and sends to it alone',
 			sentLines().length === 1 && sentLines()[0].who === 'telegram-stub',
 			JSON.stringify(sentLines()));
@@ -376,12 +398,12 @@ server.listen(0, '127.0.0.1', async () => {
 		writeConf('telegram', ['telegram_enabled="true"', 'telegram_clips="true"', 'telegram_video_seconds="600"']);
 		writeConf('ntfy', ['ntfy_enabled="false"', 'ntfy_clips="false"']);
 		await run(build());
-		check('cut to a minute', clips[0] === '/video.mp4?pre=60&duration=60', clips[0]);
+		check('cut to a minute', clips[0] === '/video.mp4?duration=60', clips[0]);
 
 		reset();
 		writeConf('telegram', ['telegram_enabled="true"', 'telegram_clips="true"', 'telegram_video_seconds="ten"']);
 		await run(build());
-		check('a word falls back to the default', clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+		check('a word falls back to the default', clips[0] === '/video.mp4?duration=10', clips[0]);
 	}
 
 	group('a clip that did not arrive whole is not sent');
@@ -406,6 +428,29 @@ server.listen(0, '127.0.0.1', async () => {
 		const empty = await run(build());
 		check('nothing sent on an empty clip', sentLines().length === 0, JSON.stringify(sentLines()));
 		check('and it says so', empty.status !== 0, 'status ' + empty.status);
+	}
+
+	group('too little memory for a clip');
+	{
+		reset();
+		all3(10, 10, 10);
+		memory(8000);
+		const r = await run(build());
+		check('no clip is asked for', clips.length === 0, clips.join(','));
+		check('each sender gets the words alone', sentLines().map((o) => o.file).join() === '--text,--text,--text',
+			JSON.stringify(sentLines()));
+		check('the log says why', saidLines().includes('Too little memory for a clip of 10 s'), saidLines().join('|'));
+		check('and the event was delivered', r.status === 0, 'status ' + r.status);
+
+		// Filled by the clip itself: dropped, it leaves room for a picture.
+		reset();
+		all3(10, 10, 10);
+		memory(20000);
+		clipPlan = { status: 200, body: CLIP, onAsk: () => memory(8000), onDrop: () => memory(20000) };
+		await run(build());
+		check('a clip that fills it becomes a picture', sentLines().map((o) => o.file).join() === '--image,--image,--image',
+			JSON.stringify(sentLines()));
+		memory(20000);
 	}
 
 	group('a sender that fails is reported, and does not stop the other');
@@ -474,12 +519,6 @@ server.listen(0, '127.0.0.1', async () => {
 	// worth protecting: one capture per DISTINCT length, so that switching on
 	// a second service cannot silently lengthen the first one's video.
 
-	const all3 = (tgs, nfs, mxs) => {
-		writeConf('telegram', ['telegram_enabled="true"', 'telegram_clips="true"', 'telegram_video_seconds="' + tgs + '"']);
-		writeConf('ntfy', ['ntfy_enabled="true"', 'ntfy_clips="true"', 'ntfy_video_seconds="' + nfs + '"']);
-		writeConf('max', ['max_enabled="true"', 'max_clips="true"', 'max_video_seconds="' + mxs + '"']);
-	};
-
 	group('three senders that agree still take one capture');
 	{
 		reset();
@@ -488,7 +527,7 @@ server.listen(0, '127.0.0.1', async () => {
 		const out = sentLines();
 		check('one capture, not three', clips.length === 1, JSON.stringify(clips));
 		check('and it asked for the agreed length',
-			clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+			clips[0] === '/video.mp4?duration=10', clips[0]);
 		check('all three were handed something', out.length === 3, JSON.stringify(out));
 		check('and it was the same file for each',
 			out.length === 3 && out[0].file === out[1].file && out[1].file === out[2].file,
@@ -509,9 +548,9 @@ server.listen(0, '127.0.0.1', async () => {
 		check('two captures, one per distinct length',
 			clips.length === 2, JSON.stringify(clips));
 		check('and the shared length went first, as the table orders it',
-			clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+			clips[0] === '/video.mp4?duration=10', clips[0]);
 		check('the other asked for its own length',
-			clips[1] === '/video.mp4?pre=15&duration=15', clips[1]);
+			clips[1] === '/video.mp4?duration=15', clips[1]);
 
 		const byWho = {};
 		out.forEach((o) => { byWho[o.who] = o.file; });

@@ -28,6 +28,7 @@
 CONF_DIR=/etc/webui
 MJ_SH=/var/www/cgi-bin/p/majestic.sh
 LOCK=/tmp/motion-notify.lock
+RECORD=/usr/sbin/record-clip
 
 # The senders, in the order they are tried.
 #
@@ -215,28 +216,21 @@ capture_to() {
 	_work=$(mktemp -d /tmp/motion.XXXXXX) || return 1
 	_clip=$_work/"$(hostname -s | tr ' ' '-')"-"$(date +'%Y%m%d-%H%M%S')".mp4
 
-	# ?pre= costs nothing and is usually answered with nothing: the camera
-	# holds a run-up only while another request that asked for one is open.
-	# When two events overlap, the second opens before its own trigger.
-	_http=$(curl --silent --show-error \
-		--max-time $((_secs + 30)) \
-		--output "$_clip" --write-out '%{http_code}' \
-		"localhost/video.mp4?pre=${_secs}&duration=${_secs}")
-	_rc=$?
-
-	# The same three tests the senders make of their own captures: a transfer
-	# that died after the status line leaves a partial file behind a
-	# successful-looking code, and half a video is worse than none.
-	if [ "$_rc" -ne 0 ]; then
-		say "the clip did not arrive whole (curl exit ${_rc})"
+	_why=$("$RECORD" "$_secs" "$_clip")
+	case $? in
+	0) ;;
+	2)
+		# Movement still reaches somebody: a picture where there is memory
+		# to make one, and the words alone where there is not.
+		say "$_why"
+		_clip=''
+		;;
+	*)
+		say "$_why"
 		rm -rf "$_work"
 		return 1
-	fi
-	if [ "$_http" != "200" ] || [ ! -s "$_clip" ]; then
-		say "the camera would not record a clip (HTTP ${_http:-none})"
-		rm -rf "$_work"
-		return 1
-	fi
+		;;
+	esac
 
 	# The log line belongs to the sender that produced it. _bad used to be both
 	# "this one failed" and "something failed", so the first failure made every
@@ -245,7 +239,17 @@ capture_to() {
 	_bad=0
 	for _who in "$@"; do
 		_bin=$(sender_bin "$_who") || continue
-		_out=$("$_bin" "$_clip" 2>&1) || {
+		if [ -n "$_clip" ]; then
+			_out=$("$_bin" "$_clip" 2>&1)
+		elif "$RECORD" --room > /dev/null; then
+			_out=$("$_bin" --image 2>&1)
+		else
+			# In the words of the page the sender is set up on.
+			_said='Movement'
+			[ "$_who" = max ] && _said='Движение'
+			_out=$(printf '%s\n%s\n' "$_said" "$(hostname -s), $(date +'%F %T')" |
+				"$_bin" --text 2>&1)
+		fi || {
 			_bad=1
 			say "${_who}: ${_out}"
 		}

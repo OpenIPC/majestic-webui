@@ -38,13 +38,13 @@ const CLIP = Buffer.from('\x00\x00\x00\x18ftypisomMP4-FROM-THE-RECORDER', 'binar
 // so a rejection can be tested without a rejection being arranged.
 const sent = [];
 const stills = [];
-// Every ?pre=/?duration= the senders asked the camera for. The query is the
+// Every ?duration= the senders asked the camera for. The query is the
 // subject of half these checks: a clamp that silently sent 600 to the camera
 // would look exactly like one that worked, since the fake camera answers
 // whatever it is asked.
 const clips = [];
 let plan = { status: 200, body: '{"ok":true}' };
-let clipPlan = { status: 200, body: CLIP, preroll: '0' };
+let clipPlan = { status: 200, body: CLIP };
 const maxCalls = [];
 const maxUploads = [];
 const maxMessages = [];
@@ -86,9 +86,18 @@ const server = http.createServer((req, res) => {
 		const url = req.url.split('?')[0];
 
 		if (url === '/video.mp4') {
+			// A clip that never ends by itself, for a camera running short.
+			if (clipPlan.onAsk) {
+				clips.push(req.url);
+				res.writeHead(200, { 'Content-Type': 'video/mp4' });
+				res.write(clipPlan.body);
+				const plan = clipPlan;
+				res.on('close', plan.onDrop);
+				plan.onAsk();
+				return;
+			}
 			clips.push(req.url);
 			const head = { 'Content-Type': 'video/mp4' };
-			if (clipPlan.preroll !== null) head['X-Preroll-Seconds'] = clipPlan.preroll;
 
 			// A camera that answers, starts sending, and then goes away: the
 			// status line is already a 200 and some of the file is already on
@@ -254,19 +263,28 @@ server.listen(0, '127.0.0.1', async () => {
 
 	const cam = (s) => [s, '127.0.0.1:' + port + s.slice('localhost'.length)];
 
+	const meminfo = path.join(tmp, 'meminfo');
+	const memory = (free) => fs.writeFileSync(meminfo,
+		'MemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: 0 kB\nShmem: 1 kB\n');
+	memory(20000);
+	const record = rewrite('sbin/record-clip', [
+		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		cam('localhost/video.mp4'),
+	], 'record-clip');
+
 	const telegram = rewrite('sbin/telegram', [
 		['/etc/webui/telegram.conf', tgConf],
 		['https://api.telegram.org', origin],
 		cam('localhost/image.jpg'),
 		cam('localhost/image.heif'),
-		cam('localhost/video.mp4'),
+		['/usr/sbin/record-clip', record],
 	], 'telegram');
 
 	const ntfy = rewrite('bin/ntfy.sh', [
 		['/etc/webui/ntfy.conf', ntfyConf],
 		cam('localhost/image.jpg'),
 		cam('localhost/image.heif'),
-		cam('localhost/video.mp4'),
+		['/usr/sbin/record-clip', record],
 	], 'ntfy.sh');
 
 	const reset = (status, body) => {
@@ -274,7 +292,7 @@ server.listen(0, '127.0.0.1', async () => {
 		stills.length = 0;
 		clips.length = 0;
 		plan = { status: status || 200, body: body || '{"ok":true}' };
-		clipPlan = { status: 200, body: CLIP, preroll: '0', truncate: false };
+		clipPlan = { status: 200, body: CLIP, truncate: false };
 	};
 
 	// The same two senders, configured to record a clip of their own rather
@@ -291,7 +309,7 @@ server.listen(0, '127.0.0.1', async () => {
 		['https://api.telegram.org', origin],
 		cam('localhost/image.jpg'),
 		cam('localhost/image.heif'),
-		cam('localhost/video.mp4'),
+		['/usr/sbin/record-clip', record],
 	], name);
 
 	const maxRec = (name, extra) => rewrite('sbin/max', [
@@ -303,7 +321,7 @@ server.listen(0, '127.0.0.1', async () => {
 		].concat(extra || [], ['']).join('\n'))],
 		['https://platform-api.max.ru', origin],
 		cam('localhost/image.jpg'),
-		cam('localhost/video.mp4'),
+		['/usr/sbin/record-clip', record],
 	], name);
 
 	// A sender that bails out early posts nothing, and indexing an empty list
@@ -330,7 +348,7 @@ server.listen(0, '127.0.0.1', async () => {
 		].concat(extra || [], ['']).join('\n'))],
 		cam('localhost/image.jpg'),
 		cam('localhost/image.heif'),
-		cam('localhost/video.mp4'),
+		['/usr/sbin/record-clip', record],
 	], name);
 
 	group('telegram — a still, with no argument');
@@ -557,13 +575,12 @@ server.listen(0, '127.0.0.1', async () => {
 	group('telegram — records its own clip when the schedule says video');
 	{
 		reset();
-		clipPlan.preroll = '3';
 		const r = await run(telegramRec('telegram-rec'), []);
 		const req = sent[0] || {};
 		const video = req.parts && req.parts.video;
 		check('asked the camera for a clip', clips.length === 1, clips.join(','));
-		check('asked for the configured length, run-up included',
-			clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+		check('asked for the configured length',
+			clips[0] === '/video.mp4?duration=10', clips[0]);
 		check('posts to sendVideo', req.url === '/botBOTTOKEN/sendVideo', req.url);
 		check('sends the bytes the camera gave it',
 			!!video && video.body.equals(CLIP),
@@ -571,20 +588,8 @@ server.listen(0, '127.0.0.1', async () => {
 		check('names it .mp4', !!video && /\.mp4$/.test(video.filename || ''),
 			video && video.filename);
 		check('took no picture', stills.length === 0, stills.join(','));
-		check('says how much run-up it got', r.stdout.includes('run-up 3s'),
-			r.stdout.trim());
+		check('says what it recorded', r.stdout.includes('Recorded 10s'), r.stdout.trim());
 		check('exits 0', r.status === 0, 'status ' + r.status);
-
-		// A camera that says nothing about the run-up is not a camera
-		// reporting none of it, and the line must not invent the figure.
-		reset();
-		clipPlan.preroll = null;
-		const q = await run(telegramRec('telegram-quiet'), []);
-		check('a camera that does not say gets no figure',
-			q.stdout.includes('Recorded') && !q.stdout.includes('run-up'),
-			q.stdout.trim());
-		check('and the clip still goes out',
-			(sent[0] || {}).url === '/botBOTTOKEN/sendVideo', (sent[0] || {}).url);
 	}
 
 	group('telegram — the webhook verbs outrank the schedule');
@@ -636,17 +641,17 @@ server.listen(0, '127.0.0.1', async () => {
 		reset();
 		await run(telegramRec('telegram-long', ['telegram_video_seconds="600"']), []);
 		check('too long is cut to a minute',
-			clips[0] === '/video.mp4?pre=60&duration=60', clips[0]);
+			clips[0] === '/video.mp4?duration=60', clips[0]);
 
 		reset();
 		await run(telegramRec('telegram-junk', ['telegram_video_seconds="ten"']), []);
 		check('a word falls back to the default',
-			clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+			clips[0] === '/video.mp4?duration=10', clips[0]);
 
 		reset();
 		await run(ntfyRec('ntfy-short', ['ntfy_video_seconds="5"']), []);
 		check('and a real figure is passed through',
-			clips[0] === '/video.mp4?pre=5&duration=5', clips[0]);
+			clips[0] === '/video.mp4?duration=5', clips[0]);
 	}
 
 	group('both — a camera that will not record');
@@ -655,7 +660,7 @@ server.listen(0, '127.0.0.1', async () => {
 		// to mux. Quietly sending a picture instead would leave an operator
 		// believing the clips they configured are being sent.
 		reset();
-		clipPlan = { status: 503, body: Buffer.alloc(0), preroll: null };
+		clipPlan = { status: 503, body: Buffer.alloc(0) };
 		const t = await run(telegramRec('telegram-503'), []);
 		check('telegram refuses', t.status !== 0, 'status ' + t.status);
 		check('sends nothing at all', sent.length === 0, sent.length + ' request(s)');
@@ -664,7 +669,7 @@ server.listen(0, '127.0.0.1', async () => {
 		check('naming the code', t.stdout.includes('503'), t.stdout.trim());
 
 		reset();
-		clipPlan = { status: 503, body: Buffer.alloc(0), preroll: null };
+		clipPlan = { status: 503, body: Buffer.alloc(0) };
 		const n = await run(ntfyRec('ntfy-503'), []);
 		check('ntfy refuses', n.status !== 0, 'status ' + n.status);
 		check('sends nothing at all', sent.length === 0, sent.length + ' request(s)');
@@ -676,14 +681,14 @@ server.listen(0, '127.0.0.1', async () => {
 		// those two sends half a video -- which plays, up to where it stops,
 		// with nothing about it saying it was cut.
 		reset();
-		clipPlan = { status: 200, body: CLIP, preroll: '0', truncate: true };
+		clipPlan = { status: 200, body: CLIP, truncate: true };
 		const t2 = await run(telegramRec('telegram-cut'), []);
 		check('a transfer cut short is a refusal', t2.status !== 0, 'status ' + t2.status);
 		check('with nothing sent', sent.length === 0, sent.length + ' request(s)');
 		check('and no picture in its place', stills.length === 0, stills.join(','));
 
 		reset();
-		clipPlan = { status: 200, body: CLIP, preroll: '0', truncate: true };
+		clipPlan = { status: 200, body: CLIP, truncate: true };
 		const n2 = await run(ntfyRec('ntfy-cut'), []);
 		check('ntfy refuses it too', n2.status !== 0, 'status ' + n2.status);
 		check('with nothing sent', sent.length === 0, sent.length + ' request(s)');
@@ -691,10 +696,39 @@ server.listen(0, '127.0.0.1', async () => {
 		// A 200 that carries nothing is the shape a pipeline torn down
 		// mid-clip leaves behind, and a zero-byte video is worse than silence.
 		reset();
-		clipPlan = { status: 200, body: Buffer.alloc(0), preroll: '0' };
+		clipPlan = { status: 200, body: Buffer.alloc(0) };
 		const e = await run(telegramRec('telegram-empty'), []);
 		check('an empty clip is a refusal too', e.status !== 0, 'status ' + e.status);
 		check('with nothing sent', sent.length === 0, sent.length + ' request(s)');
+	}
+
+	group('every sender — too little memory for a clip');
+	{
+		const recs = [['telegram', telegramRec], ['ntfy', ntfyRec], ['max', maxRec]];
+		for (const [name, rec] of recs) {
+			reset();
+			resetMax();
+			memory(8000);
+			const r = await run(rec(name + '-tight'), []);
+			check(name + ' asks for neither a clip nor a picture', clips.length === 0 && stills.length === 0,
+				clips.concat(stills).join(','));
+			check(name + ' says why and fails', r.status !== 0 && /memory for a clip/.test(r.stdout) &&
+				/memory for a picture/.test(r.stdout), r.status + ' ' + r.stdout);
+			// The clip that filled it is gone by the time a picture is asked for.
+			reset();
+			resetMax();
+			memory(20000);
+			clipPlan = { status: 200, body: CLIP, onAsk: () => memory(8000), onDrop: () => memory(20000) };
+			const p = await run(rec(name + '-filled'), []);
+			check(name + ' sends a picture once the clip is dropped', clips.length === 1 && stills.length === 1 &&
+				p.status === 0, p.status + ' ' + p.stdout);
+		}
+		memory(20000);
+		reset();
+		memory(8000);
+		await run(telegram, ['--image']);
+		check('a picture somebody asks for is still taken', stills.length === 1, stills.join(','));
+		memory(20000);
 	}
 
 	group('ntfy — records its own clip when told to');
@@ -703,7 +737,7 @@ server.listen(0, '127.0.0.1', async () => {
 		const r = await run(ntfyRec('ntfy-rec'), []);
 		const req = sent[0] || {};
 		check('asked the camera for a clip',
-			clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+			clips[0] === '/video.mp4?duration=10', clips[0]);
 		check('PUTs the bytes the camera gave it',
 			!!req.body && req.body.equals(CLIP),
 			req.body && req.body.length + ' bytes');
@@ -741,7 +775,7 @@ server.listen(0, '127.0.0.1', async () => {
 			clips.length === 1 && stills.length === 0,
 			JSON.stringify({ clips, stills }));
 		check('and asked for the length it was set to',
-			clips[0] === '/video.mp4?pre=10&duration=10', clips[0]);
+			clips[0] === '/video.mp4?duration=10', clips[0]);
 		check('it asked for a video slot',
 			maxCalls.length === 1 && /type=video/.test(maxCalls[0]), JSON.stringify(maxCalls));
 		check('then put the bytes at the slot it was given',
@@ -862,7 +896,7 @@ server.listen(0, '127.0.0.1', async () => {
 		resetMax();
 		await run(maxRec('max-clamp', ['max_video_seconds="600"']));
 		check('the camera is asked for the clamped length, not the typed one',
-			clips[0] === '/video.mp4?pre=60&duration=60', clips[0]);
+			clips[0] === '/video.mp4?duration=60', clips[0]);
 	}
 
 	server.close();
