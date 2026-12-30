@@ -5771,7 +5771,7 @@
 
 	// The line editor: counting lines on the picture, each with an arrow into
 	// its "in" side, and the list of them beside it. The field is the
-	// camera's one string ("[name:]x1,y1,x2,y2;..."), hidden, and every edit
+	// camera's one string ("[name:]x1,y1,x2,y2[,in|,out];..."), hidden, and every edit
 	// rewrites it whole through MajesticLine -- which never writes a string
 	// the camera would refuse, because the camera refuses ALL the lines over
 	// one bad entry and says so nowhere but its log.
@@ -5848,11 +5848,12 @@
 						(LN.verdict(l, SG.base(), sp) ? ' mj-ct-dead' : '') });
 					mk('line', { x1, y1, x2, y2, class: 'mj-ct-hit' }, grp).dataset.i = i;
 					mk('line', { x1, y1, x2, y2, class: 'mj-ct-stroke' }, grp);
-					const a = LN.inArrow({ x1, y1, x2, y2 }, 28);
+					// The way that is counted: out, for a line that counts only that.
+					const a = LN.inArrow(l.only === 'out' ? LN.flip({ x1, y1, x2, y2 }) : { x1, y1, x2, y2 }, 28);
 					mk('line', { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2, class: 'mj-ct-in',
 						'marker-end': 'url(#mj-ct-arrow)' }, grp);
 					const t = mk('text', { x: a.x2 + 4, y: a.y2 + 4, class: 'mj-ct-label' }, grp);
-					t.textContent = l.name + ' · in';
+					t.textContent = l.name + ' · ' + (l.only ? l.only + ' only' : 'in');
 					for (const [end, cx, cy] of [[1, x1, y1], [2, x2, y2]]) {
 						const h = mk('circle', { cx, cy, r: 7, class: 'mj-ct-grip' }, grp);
 						h.dataset.i = i;
@@ -5903,6 +5904,24 @@
 				const co = el('span', 'small text-secondary mj-ct-co');
 				co.textContent = [l.x1, l.y1, l.x2, l.y2].map((v) => Math.round(v)).join(', ');
 				row.appendChild(co);
+				if (sp.ways) {
+					const way = el('select', 'form-select form-select-sm mj-ct-way');
+					way.setAttribute('aria-label', 'What ' + l.name + ' counts');
+					for (const [v, t] of [['', 'Both ways'], ['in', 'In only'], ['out', 'Out only']]) {
+						const o = el('option');
+						o.value = v;
+						o.textContent = t;
+						way.appendChild(o);
+					}
+					way.value = l.only;
+					way.addEventListener('change', () => {
+						const ls2 = read();
+						if (!ls2[i]) return;
+						ls2[i].only = way.value;
+						write(ls2);
+					});
+					row.appendChild(way);
+				}
 				const flip = el('button', 'btn btn-sm btn-outline-secondary');
 				flip.type = 'button';
 				flip.textContent = 'Swap in/out';

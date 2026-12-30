@@ -1,6 +1,6 @@
 // The counting lines, as the camera stores them and as a person draws them.
 //
-// majestic keeps every line in one string -- "[name:]x1,y1,x2,y2" entries
+// majestic keeps every line in one string -- "[name:]x1,y1,x2,y2[,in|,out]" entries
 // separated by ';', in main-stream pixels -- and refuses the WHOLE string if
 // any entry in it is malformed: counting then counts no line at all, says so
 // once in the log, and the page has no other way to find out. So the editor
@@ -19,7 +19,8 @@
 	// lines it reads and the pattern a name must match. Either may be absent,
 	// and then nothing is checked against it here -- the rule is the camera's
 	// to declare, not this page's to remember.
-	//   { max: N | 0, name: RegExp | null }
+	//   { max: N | 0, name: RegExp | null, ways: whether a line may count one
+	//     direction only }
 	function spec(shapes) {
 		const s = shapes && typeof shapes === 'object' ? shapes : {};
 		let name = null;
@@ -27,11 +28,14 @@
 			try { name = new RegExp(s.namePattern); } catch (e) { name = null; }
 		}
 		const max = Number.isInteger(s.maxItems) && s.maxItems > 0 ? s.maxItems : 0;
-		return { max: max, name: name };
+		const ways = Array.isArray(s.directions) &&
+			s.directions.includes('in') && s.directions.includes('out');
+		return { max: max, name: name, ways: ways };
 	}
 	const nameOk = (sp, n) => !(sp && sp.name) || sp.name.test(n);
 
-	// The camera's string to lines: [{name, x1, y1, x2, y2, named}], or null
+	// The camera's string to lines: [{name, x1, y1, x2, y2, named,
+	// only}] with `only` 'in', 'out' or '' for both, or null
 	// for a string the camera would refuse under `sp` (from spec()). An
 	// unnamed entry gets the name the camera gives it, line<N>, and
 	// `named: false` so writing it back does not turn the camera's default
@@ -50,6 +54,7 @@
 				if (!name || !nameOk(sp, name)) return null;
 			}
 			const p = rest.split(',').map((t) => t.trim());
+			const only = sp && sp.ways && (p[4] === 'in' || p[4] === 'out') ? p.pop() : '';
 			if (p.length !== 4 || p.some((t) => !/^-?[0-9]+(\.[0-9]+)?$/.test(t))) return null;
 			const n = p.map(Number);
 			// A digit string long enough is Infinity, which format() would
@@ -59,6 +64,7 @@
 				name: name || 'line' + (out.length + 1),
 				named: name !== null,
 				x1: n[0], y1: n[1], x2: n[2], y2: n[3],
+				only: only,
 			});
 		}
 		if (sp && sp.max && out.length > sp.max) return null;
@@ -72,7 +78,7 @@
 		// unnamed, so the camera numbers it by position as it always has.
 		return (lines || []).map((l) => {
 			const c = [l.x1, l.y1, l.x2, l.y2].map((v) => Math.round(v)).join(',');
-			return (l.named ? l.name + ':' : '') + c;
+			return (l.named ? l.name + ':' : '') + c + (l.only ? ',' + l.only : '');
 		}).join(';');
 	}
 

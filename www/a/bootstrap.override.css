@@ -11435,6 +11435,9 @@ body > main > .container > form > .mj-foot {
 .mj-ct-name {
 	width: 9rem;
 }
+.mj-ct-way {
+	width: auto;
+}
 .mj-ct-co {
 	font-variant-numeric: tabular-nums;
 	margin-right: auto;

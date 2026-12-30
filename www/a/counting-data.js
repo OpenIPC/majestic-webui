@@ -114,6 +114,10 @@
 		return out;
 	}
 
+	// The directions a line counts: one the camera was told to leave out has
+	// no figure, and a 0 for it would say nobody went that way.
+	const ways = (l) => (l && (l.only === 'in' || l.only === 'out') ? [l.only] : ['in', 'out']);
+
 	// Sums over the slots that were counted. `known` is how many of them there
 	// were; with none, the totals are not zero, they are unknown, and the
 	// caller says so rather than printing a 0.
@@ -255,7 +259,7 @@
 		return JSON.stringify([range, width, live, hist ? [hist.step, hist.dwellEdges] : null, list, cover]);
 	}
 
-	const api = {
+	const api = { ways: ways,
 		drawKey: drawKey,
 		slots: slots,
 		totals: totals,

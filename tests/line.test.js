@@ -32,6 +32,17 @@ group('the camera\'s string, in and out');
 	check('a drag\'s fractions are written whole', L.format([{ x1: 1.4, y1: 2.6, x2: 3, y2: 4, named: false }]) === '1,3,3,4');
 }
 
+group('a line that counts one direction only');
+{
+	const ways = L.spec({ directions: ['in', 'out'] });
+	const l = L.parse('door:1,2,3,4,in; 5,6,7,8 , out;in:9,9,9,99', ways);
+	check('read', l && l.map((x) => x.only).join() === 'in,out,');
+	check('and written back', L.format(l) === 'door:1,2,3,4,in;5,6,7,8,out;in:9,9,9,99', l && L.format(l));
+	check('swapping its ends keeps it', L.flip(l[0]).only === 'in');
+	check('any other word is refused', L.parse('1,2,3,4,both', ways) === null && L.parse('1,2,3,4,in,out', ways) === null);
+	check('a camera that does not offer it refuses it', L.parse('1,2,3,4,in', SP) === null && !SP.ways);
+}
+
 group('the rules are the camera\'s, from its schema');
 {
 	const none = L.spec(undefined);
