@@ -20,11 +20,7 @@
 
 CONF_DIR=/etc/webui
 DIR=/tmp/event-notify
-MEMINFO=/proc/meminfo
-# Kilobytes that must be left for a clip to go on or a picture to be taken. A
-# picture is 50 KB to send and several megabytes to make: on an emulated T31N
-# at 1080p one asked for with 3.5 MB left hung the camera.
-SPARE=8192
+RECORD=/usr/sbin/record-clip
 
 # The same list, in the same order, as sbin/motion-notify.sh, which says why it
 # is repeated; tools/lint-templates.sh fails the build when they disagree.
@@ -96,59 +92,23 @@ message() {
 			END { for (i = 1; i <= k; i++) print o[i] (n[o[i]] > 1 ? " ×" n[o[i]] : "") }'
 }
 
-# A clip is a file in RAM until it is sent. On a camera with 30 MB for Linux a
-# long one takes the memory the running programs' own code is read into, and the
-# camera stops answering until its power is cut. What is counted is what can
-# still be given out: free pages and the page cache, without what /tmp holds.
-# Some kernels (SSC373, SSC375) do not say what /tmp holds and leave it in the
-# cache, so there the clip $1 is taken off by its size.
-roomy() {
-	_kb=$(du -k "$1" 2>/dev/null | cut -f1)
-	awk -v spare="$SPARE" -v clip="${_kb:-0}" '
-		/^(MemFree|Buffers|Cached):/ { n += $2 }
-		/^Shmem:/ { held = $2 }
-		END { exit !(n - (held > 0 ? held : clip) >= spare) }' "$MEMINFO"
-}
-
 # A clip of $1 seconds, recorded once for every sender that asks for that
 # length: the file is there once it was tried, and empty where there is none,
 # with a .short beside it where that was for want of memory. Its path on stdout,
-# or nothing. No ?pre=: a lone request gets no run-up, and the camera spends
-# megabytes on keeping one all the same.
+# or nothing.
 clip() {
 	_f=$DIR/clip-$1.mp4
 	if [ ! -e "$_f" ]; then
-		_part=$_f.part
-		: > "$_part"
-		: > "$DIR/http"
-		_rc=1
-		_short=''
-		if roomy "$_part"; then
-			curl --silent --max-time $(($1 + 30)) \
-				--output "$_part" --write-out '%{http_code}' \
-				"localhost/video.mp4?duration=${1}" > "$DIR/http" &
-			_pid=$!
-			while kill -0 "$_pid" 2>/dev/null; do
-				if ! roomy "$_part"; then
-					_short=1
-					kill "$_pid" 2>/dev/null
-					break
-				fi
-				sleep 1
-			done
-			wait "$_pid" 2>/dev/null
-			_rc=$?
-		fi
-		_http=$(cat "$DIR/http")
-		# Asked once more: the last of it may have come since the last look.
-		if [ -n "$_short" ] || ! roomy "$_part"; then
-			: > "$_part"
-			: > "$_f.short"
-		elif [ "$_rc" -ne 0 ] || [ "$_http" != 200 ] || [ ! -s "$_part" ]; then
-			say "the camera would not record a clip (HTTP ${_http:-none}); sending the text alone"
-			: > "$_part"
-		fi
-		mv "$_part" "$_f"
+		_why=$("$RECORD" "$1" "$_f")
+		_rc=$?
+		case $_rc in
+		0) ;;
+		2) : > "$_f.short" ;;
+		*) say "${_why:-The recorder was stopped}; sending the text alone" ;;
+		esac
+		# A recorder that was killed leaves what it had, and half a clip is
+		# not sent. A new file: its curl may still be writing the old one.
+		[ "$_rc" -eq 0 ] || { rm -f "$_f" && : > "$_f"; }
 	fi
 	[ -s "$_f" ] && printf '%s' "$_f"
 }
@@ -187,7 +147,7 @@ send() {
 				fi
 			fi
 		fi
-		if [ "$_how" = image ] && ! roomy ''; then
+		if [ "$_how" = image ] && ! "$RECORD" --room > /dev/null; then
 			say "${_name}: too little memory for a picture, sending the text alone"
 			_how=text
 		fi

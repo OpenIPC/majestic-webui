@@ -130,8 +130,7 @@
 		const n = (v) => (tot.known ? String(v) : '–');
 		lines.forEach((l, i) => {
 			const name = word(l && l.name, 'line ' + (i + 1));
-			box.appendChild(tile(name + ' · in', n(tot.lines[i].in), '', when));
-			box.appendChild(tile(name + ' · out', n(tot.lines[i].out), '', when));
+			for (const w of D.ways(l)) box.appendChild(tile(name + ' · ' + w, n(tot.lines[i][w]), '', when));
 		});
 		zones.forEach((z, i) => {
 			const name = word(z && z.name, 'zone ' + (i + 1));
@@ -289,8 +288,9 @@
 			if (lines.length > 1) lfrag.appendChild(el('div', 'small fw-semibold mt-2', word(l && l.name, 'line ' + (i + 1))));
 			const h = el('div');
 			lfrag.appendChild(h);
-			bars(h, lw, list, step, [{ name: 'in', color: C1 }, { name: 'out', color: C2 }],
-				(s) => [+(s.lines[i] || {}).in || 0, +(s.lines[i] || {}).out || 0], whole);
+			const ways = D.ways(l);
+			bars(h, lw, list, step, ways.map((w) => ({ name: w, color: w === 'in' ? C1 : C2 })),
+				(s) => ways.map((w) => +(s.lines[i] || {})[w] || 0), whole);
 		});
 		lbox.replaceChildren(lfrag);
 

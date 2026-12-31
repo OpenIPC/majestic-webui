@@ -124,45 +124,32 @@ elif [ -n "$1" ]; then
 	fi
 elif [ "$mode" = "clip" ] ||
 	{ [ "$mode" = "config" ] && [ "$max_video" = "true" ]; }; then
-	# The camera records this one itself. No card and no recorder needed --
-	# /video.mp4 holds the muxer up for as long as the request is open.
+	# record-clip has the camera record it, and stops where memory runs short.
 	snapshot=$workdir/${filename}.mp4
-	http=$(curl --silent --show-error \
-		--max-time $((clip_seconds + 30)) \
-		--dump-header "$workdir/clip.head" \
-		--output "$snapshot" --write-out '%{http_code}' \
-		"localhost/video.mp4?pre=${clip_seconds}&duration=${clip_seconds}")
-	rc=$?
-
-	# curl writes the status the moment the headers arrive, so a transfer that
-	# stalls or hits the deadline after a 200 leaves a partial file behind a
-	# successful-looking code. Its exit status is what says the body arrived
-	# whole, and a half-written video is worse than none: it plays up to the
-	# point where it stops and nothing about it says it was cut.
-	if [ "$rc" -ne 0 ]; then
-		echo "The clip did not arrive whole (curl exit ${rc})"
+	why=$(/usr/sbin/record-clip "$clip_seconds" "$snapshot")
+	case $? in
+	0) echo "Recorded ${clip_seconds}s" ;;
+	2)
+		# A picture instead, where there is memory to make one.
+		echo "$why"
+		/usr/sbin/record-clip --room || exit 1
+		snapshot=''
+		;;
+	*)
+		echo "$why"
 		exit 1
-	fi
-	if [ "$http" != "200" ] || [ ! -s "$snapshot" ]; then
-		echo "The camera would not record a clip (HTTP ${http:-none})"
-		exit 1
-	fi
-
-	# An ABSENT run-up header is not a run-up of zero, it is a camera that did
-	# not say, so the sentence loses the clause rather than inventing a figure.
-	run_up=$(sed -n 's/^[Xx]-[Pp]re[Rr]oll-[Ss]econds:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-		"$workdir/clip.head")
-	if [ -n "$run_up" ]; then
-		echo "Recorded ${clip_seconds}s, run-up ${run_up}s"
-	else
-		echo "Recorded ${clip_seconds}s"
-	fi
+		;;
+	esac
 else
+	snapshot=''
+fi
+
+if [ "$mode" != text ] && [ -z "$snapshot" ]; then
 	snapshot=$workdir/${filename}.jpg
-	wget -q -T1 localhost/image.jpg -O "$snapshot"
+	wget -q -T1 localhost/image.jpg -O "$snapshot" || rm -f "$snapshot"
 
 	if [ ! -s "$snapshot" ]; then
-		echo "Snapshot file not found"
+		echo "The camera did not give a whole picture"
 		exit 1
 	fi
 fi

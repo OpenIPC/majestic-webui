@@ -28,18 +28,25 @@ Two more words ahead of or instead of those: `--caption <words>` comes first and
 says what happened, above the page's own message, and `--text` sends stdin with
 no picture at all.
 
-Where the answer is a clip with no file in hand, the sender fetches
-`localhost/video.mp4?pre=N&duration=N`, which holds the muxer up for the life of
+Where the answer is a clip with no file in hand, `sbin/record-clip` records it
+from `localhost/video.mp4?duration=N`, which holds the muxer up for the life of
 one request — **no card, no recorder, no HLS playlist**, which is the whole point:
 the alternative on a card-less camera was a still picture of what the camera can
-see *now* rather than what set the trigger off. `?pre=` is usually answered with
-nothing, because the camera holds a run-up only while another request *that asked
-for one* is open; the response says which in `X-Preroll-Seconds`, and the sender
-prints no figure at all when the camera did not say, since an absent header is not
-a run-up of zero. **A refusal is a refusal**: a non-200, or a 200 carrying no
-bytes (the shape a pipeline torn down mid-clip leaves behind), ends the send
-rather than falling back to a picture, because a silent downgrade would leave an
-operator believing the clips they configured are arriving.
+see *now* rather than what set the trigger off. It asks for no run-up (`?pre=`): a
+lone request gets none, and the camera spends megabytes on keeping one.
+
+**All five callers record through it** — the three senders, `motion-notify.sh` and
+`event-notify.sh` — because it holds the one memory limit. A clip is a file in RAM
+until it is sent, so recording stops when less than 8 MB is left (exit 2). The two
+workers then send a picture, or the words alone where there is no memory for a
+picture either. A sender run by itself sends a picture, or fails; both say why.
+That includes `--clip` and `?send=clip`: somebody at the door is better seen in a
+picture than not at all, so success there means *something was sent*.
+
+Short memory is the only thing that turns a clip into a picture. A non-200, a 200
+carrying no bytes (the shape a pipeline torn down mid-clip leaves behind) or a
+transfer cut short is a refusal, and ends a sender's run with the reason: a silent
+downgrade would leave an operator believing the clips they configured are arriving.
 
 **Movement reaches a card-less camera through the other hook.** The clip hook
 fires when a recording is *finished*, so on a camera with nowhere to record it

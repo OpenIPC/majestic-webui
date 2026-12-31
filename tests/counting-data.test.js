@@ -33,6 +33,12 @@ group('a missing hour is not counted, never zero');
 	check('totals add the counted hours only', t.known === 2 && t.lines[0].in === 6 && t.lines[0].out === 3);
 }
 
+group('a direction the camera leaves out has no figure');
+{
+	check('both by default', D.ways({ name: 'a' }).join() === 'in,out' && D.ways({ only: '' }).join() === 'in,out');
+	check('one where told', D.ways({ only: 'in' }).join() === 'in' && D.ways({ only: 'out' }).join() === 'out');
+}
+
 group('the hour still running is full if counted throughout so far');
 {
 	const now = H + 1200;
