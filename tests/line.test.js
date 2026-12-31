@@ -79,4 +79,20 @@ group('lines the camera stores but never counts on');
 	check('no main size known: only the length is judged', L.verdict({ name: 'a', x1: 2000, y1: 0, x2: 2100, y2: 500 }, null) === null);
 }
 
+group('what triggered since the last answer');
+{
+	const seen = new Set();
+	const e1 = { t: 1, kind: 'in', line: 'door', id: 1 }, e2 = { t: 2, kind: 'enter', zone: 'zone1', id: 1 };
+	const none = (r) => !Object.keys(r.lines).length && !Object.keys(r.zones).length;
+	check('what was there before is not news', none(L.triggered([e1], seen)));
+	const r = L.triggered([e1, e2], seen);
+	check('an entry into a zone is', r.zones.zone1 === true && !Object.keys(r.lines).length);
+	check('and only once', none(L.triggered([e1, e2], seen)));
+	const x = L.triggered([e2, { t: 3, kind: 'out', line: 'door', id: 1 }, { t: 3, kind: 'exit', zone: 'zone1', id: 1 }], seen);
+	check('a crossing is, leaving a zone is not', x.lines.door === true && !x.zones.zone1);
+	check('a restarted camera has none', none(L.triggered([], seen)));
+	check('and its first is news', L.triggered([{ t: 9, kind: 'in', line: 'a', id: 1 }], seen).lines.a === true);
+	check('nor is an answer it cannot read', none(L.triggered(null, seen)));
+}
+
 done();

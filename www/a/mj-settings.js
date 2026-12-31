@@ -4828,6 +4828,7 @@
 		// nothing if it cannot be adjusted afterwards, and the only thing that
 		// can carry handles and a delete button is the one you have picked.
 		let sel = -1;
+		const hot = {}; // region index -> until when it is lit (flash())
 		// The gesture in flight: drawing a new region, moving one, or resizing
 		// one by an edge. All three are a pointer down, some movement and a
 		// release, so they share the machinery and differ only in what they do
@@ -4903,6 +4904,7 @@
 				const r = parse(raw);
 				if (!r) return;
 				const box = el('div', 'mj-md-rgn' + (i === sel ? ' mj-md-sel' : ''));
+				if (hot[i] > Date.now()) box.classList.add('mj-md-hot');
 				box.dataset.i = String(i);
 				const l = g.sx(r.x), t = g.sy(r.y);
 				box.style.left = l + 'px';
@@ -5544,6 +5546,10 @@
 			// Turn the drag surface on or off. The Overlay leaf has two things
 			// that can be placed on one picture, so something has to say which
 			// one a drag is for; the Motion leaf never calls this.
+			// `idx`: the regions that just triggered, by index.
+			flash: (idx) => {
+				for (const i of idx) flashOn(hot, String(i), () => layer.children, 'mj-md-hot', 'i');
+			},
 			setActive: (on) => {
 				if (active === !!on) return;
 				active = !!on;
@@ -5727,6 +5733,7 @@
 		// A reset or a fresh read of the config sets the hidden fields without
 		// an input event; the picture and the lists follow them here.
 		state.liveSync.push(() => repaint());
+		watchTriggers(lines, zones);
 		// Where the picture is on the stage. Without it nothing can be drawn,
 		// so a failed ask is asked again while this leaf is up -- not only
 		// on the next frame, which a stalled preview may never deliver. A 404
@@ -5769,6 +5776,50 @@
 		paintNote();
 	}
 
+	// Lights a line or a zone on the picture the moment the camera counts at
+	// it, so that somebody walking the scene sees what is picked up and what is
+	// not (OpenIPC/majestic#529). Asked for every second while this leaf is up
+	// and in view. The names are the camera's, of the lines and zones it runs
+	// with: one drawn and not saved yet never lights.
+	function watchTriggers(lines, zones) {
+		const seen = new Set();
+		let timer = null, up = true;
+		state.liveCleanup.push(() => { up = false; clearTimeout(timer); });
+		const ask = async () => {
+			let wait = 1000;
+			// What happened out of view is not flashed on the way back.
+			if (document.hidden) seen.known = false;
+			else {
+				const a = await apiFetch('/api/v1/counting', { cache: 'no-store' })
+					.then((r) => (r.ok ? r.json() : null)).catch(() => null);
+				if (!up) return;
+				if (a && a.enabled) {
+					const hit = window.MajesticLine.triggered(a.events, seen);
+					if (lines) lines.flash(hit.lines);
+					if (zones) {
+						zones.flash((a.zones || []).map((z, i) => (z && hit.zones[z.name] ? i : -1))
+							.filter((i) => i >= 0));
+					}
+				} else {
+					wait = 5000;
+				}
+			}
+			if (up) timer = setTimeout(ask, wait);
+		};
+		ask();
+	}
+	// Lights the elements whose data-`attr` is `key`, and lets them go after a
+	// moment. `hot` outlives them: a repaint makes new ones, lit from it.
+	const TRIGGER_MS = 1500;
+	function flashOn(hot, key, els, cls, attr) {
+		const each = (on) => {
+			for (const e of els()) if (e.dataset[attr] === key) e.classList.toggle(cls, on);
+		};
+		hot[key] = Date.now() + TRIGGER_MS;
+		each(true);
+		setTimeout(() => { if (Date.now() >= hot[key]) each(false); }, TRIGGER_MS + 50);
+	}
+
 	// The line editor: counting lines on the picture, each with an arrow into
 	// its "in" side, and the list of them beside it. The field is the
 	// camera's one string ("[name:]x1,y1,x2,y2[,in|,out];..."), hidden, and every edit
@@ -5782,6 +5833,7 @@
 		let active = false;
 		let sel = -1;
 		let gesture = null;
+		const hot = {}; // line name -> until when it is lit, for a crossing just counted
 
 		// The model is the field: read back from it on every paint, written to
 		// it on every edit, so Save, dirty tracking and reset see one value.
@@ -5845,7 +5897,9 @@
 				ls.forEach((l, i) => {
 					const x1 = g.sx(l.x1), y1 = g.sy(l.y1), x2 = g.sx(l.x2), y2 = g.sy(l.y2);
 					const grp = mk('g', { class: 'mj-ct-line' + (i === sel ? ' mj-ct-sel' : '') +
+						(hot[l.name] > Date.now() ? ' mj-ct-hot' : '') +
 						(LN.verdict(l, SG.base(), sp) ? ' mj-ct-dead' : '') });
+					grp.dataset.name = l.name;
 					mk('line', { x1, y1, x2, y2, class: 'mj-ct-hit' }, grp).dataset.i = i;
 					mk('line', { x1, y1, x2, y2, class: 'mj-ct-stroke' }, grp);
 					// The way that is counted: out, for a line that counts only that.
@@ -5854,6 +5908,12 @@
 						'marker-end': 'url(#mj-ct-arrow)' }, grp);
 					const t = mk('text', { x: a.x2 + 4, y: a.y2 + 4, class: 'mj-ct-label' }, grp);
 					t.textContent = l.name + ' · ' + (l.only ? l.only + ' only' : 'in');
+					if (!l.only) {
+						// Both sides said, so that Swap is seen to swap them.
+						const o = LN.inArrow(LN.flip({ x1, y1, x2, y2 }), 18);
+						mk('text', { x: o.x2 + 4, y: o.y2 + 4, class: 'mj-ct-label mj-ct-out' }, grp)
+							.textContent = 'out';
+					}
 					for (const [end, cx, cy] of [[1, x1, y1], [2, x2, y2]]) {
 						const h = mk('circle', { cx, cy, r: 7, class: 'mj-ct-grip' }, grp);
 						h.dataset.i = i;
@@ -6052,6 +6112,13 @@
 		paint();
 		return {
 			repaint: paint,
+			// `names` as triggered() gives them. In place, not by a repaint:
+			// one would take a line away from under a drag.
+			flash: (names) => {
+				for (const g of svg.querySelectorAll('.mj-ct-line')) {
+					if (names[g.dataset.name] === true) flashOn(hot, g.dataset.name, () => svg.querySelectorAll('.mj-ct-line'), 'mj-ct-hot', 'name');
+				}
+			},
 			setActive: (on) => {
 				if (active === !!on) return;
 				active = !!on;

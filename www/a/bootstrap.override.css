@@ -4319,6 +4319,11 @@ button.mj-osd-chip,
 /* Selected: brighter, and the only one wearing grips. Eight grips on every
    region at once is a picture of controls rather than of what is being
    watched. */
+.mj-md-rgn.mj-md-hot,
+.mj-md-rgn.mj-md-hot.mj-md-sel {
+	border-color: var(--bs-danger);
+	background: rgba(var(--bs-danger-rgb), 0.45);
+}
 .mj-md-rgn.mj-md-sel {
 	border-color: #fff;
 	background: rgba(var(--bs-primary-rgb), 0.2);
@@ -11413,6 +11418,14 @@ body > main > .container > form > .mj-foot {
 .mj-ct-dead .mj-ct-stroke {
 	stroke: var(--bs-danger);
 	stroke-dasharray: 6 4;
+}
+.mj-ct-out {
+	fill-opacity: 0.75;
+}
+/* Just counted at (mj-settings.js:watchTriggers). */
+.mj-ct-hot .mj-ct-stroke {
+	stroke: var(--bs-danger);
+	stroke-width: 7;
 }
 .mj-ct-mode {
 	margin-bottom: 0.75rem;
