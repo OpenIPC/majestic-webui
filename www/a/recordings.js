@@ -286,6 +286,19 @@
 			.catch(function () { /* the page still works without a clock */ });
 	}
 
+	// Whether the main stream can be H.264 at all: some encoders make H.265
+	// only, and the schema's list is what this camera offers. Asked for only
+	// when a clip will not play, and a failed answer suggests nothing.
+	function offersH264() {
+		return apiFetch('/api/v1/config.schema.json', { credentials: 'same-origin' })
+			.then(function (r) { return r.ok ? r.json() : {}; })
+			.then(function (s) {
+				const list = mjGet(s, 'properties.video0.properties.codec.enum');
+				return Array.isArray(list) && list.indexOf('h264') >= 0;
+			})
+			.catch(function () { return false; });
+	}
+
 	function loadConfig() {
 		return apiFetch('/api/v1/config.json', { credentials: 'same-origin' })
 			.then(function (r) { return r.ok ? r.json() : {}; }).catch(function () { return {}; })
@@ -914,8 +927,14 @@
 				note('<strong>' + family + ' — this browser cannot decode it.</strong> ' +
 					(prot.encrypted
 						? 'The saved file is encrypted, so unlock it below and use Save decrypted. '
-						: 'Save the clip and play it in VLC, or record the main stream as H.264. ') +
+						: 'Save the clip and play it in VLC<span id="rec-h264"></span>. ') +
 					'<a href="camera.cgi?tab=video0">Stream settings</a>', 'warning');
+				// Looked up after the note is drawn: if another note has replaced
+				// it by the time the camera answers, so has the span.
+				offersH264().then(function (yes) {
+					const more = $id('rec-h264');
+					if (yes && more) more.textContent = ', or record the main stream as H.264';
+				});
 				if (prot.encrypted) {
 					needKeys(clip, prot, function (material) {
 						if (state.clip !== clip || !material) return;
@@ -1417,8 +1436,9 @@
 			}
 		}
 		if (state.playhead >= view.from && state.playhead <= view.to) {
-			b += '<div class="rec-head" style="left:' + pct(state.playhead, view).toFixed(3) + '%">' +
-				'<span class="rec-head-t">' + hhmm(state.playhead) + '</span></div>';
+			const at = pct(state.playhead, view).toFixed(3) + '%';
+			b += '<div class="rec-head" style="left:' + at + '"></div>' +
+				'<span class="rec-head-t" style="--rec-at:' + at + '">' + hhmm(state.playhead) + '</span>';
 		}
 		band.innerHTML = b;
 

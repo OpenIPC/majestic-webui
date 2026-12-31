@@ -1824,6 +1824,14 @@ mark {
 	z-index: 4;
 }
 
+/* Neither the band nor its spacer is what the browser holds the page still by.
+   The spacer's top rises as the picture shrinks, and a browser anchored to it
+   scrolled the page back up by as much, against the finger (#827). */
+.mj-live-pin,
+.mj-live-pin-gap {
+	overflow-anchor: none;
+}
+
 /* Everything that scrolls under the pinned band keeps its own z-indexes to
    itself. Bootstrap lifts a focused control inside an .input-group to z-index
    5 so its ring clears its neighbours, and against the band's 4 that drew a
@@ -1886,6 +1894,76 @@ mark {
 
 .mj-live-pinned.mj-pin-side .mj-live-rt-mount .mj-hrt {
 	justify-content: flex-start;
+}
+
+/* The same on a phone, in less: the switches side by side as far as they go,
+   without their icons, and the dimmer in one row. Two abreast in 9rem, which
+   is the script's MINI: keep them in step. Still 2.75rem tall, for a thumb. The
+   daylight sentence stays out of it. */
+.mj-live-pinned.mj-pin-mini {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.75rem;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-pv-stage {
+	flex: none;
+	margin: 0;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount {
+	flex: 1 1 0;
+	min-width: 0;
+	margin-top: 0;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hud-chip {
+	display: none;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hud-rt:not([hidden]) {
+	display: flex;
+	flex-wrap: wrap;
+	min-width: 0;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hrt {
+	flex: 1 1 4.25rem;
+	gap: 0.35rem;
+	padding-inline: 0.25rem;
+	letter-spacing: 0.02em;
+	white-space: nowrap;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hrt svg {
+	display: none;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hrt-dim {
+	position: relative;
+	min-width: 0;
+	gap: 0.25rem;
+	padding: 0 0.25rem;
+}
+
+/* Over the track and not after it, where it left the slider 45px. */
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hrt-dim output {
+	position: absolute;
+	top: 0;
+	left: 0.25rem;
+	min-width: 0;
+	line-height: 1;
+	pointer-events: none;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hrt-dim input[type="range"] {
+	flex-basis: 0;
+}
+
+.mj-live-pinned.mj-pin-mini .mj-live-rt-mount .mj-hrt-auto {
+	gap: 0.3rem;
+	padding-inline: 0.3rem;
+	letter-spacing: 0.02em;
 }
 
 /* Where a field brought into view must stop: below the band. The property is
@@ -2697,7 +2775,7 @@ button.mj-osd-chip,
 	position: absolute;
 	bottom: calc(100% + 0.5rem);
 	left: 50%;
-	transform: translateX(-50%);
+	transform: translateX(calc(-50% + var(--mj-tip-x, 0px)));
 	padding: 0.35rem 0.6rem;
 	border-radius: 0.375rem;
 	background: rgba(0, 0, 0, 0.85);
@@ -3669,8 +3747,9 @@ button.mj-osd-chip,
    label: at 390px "Hold to compare" broke onto a second line and made the bar
    30% of a 197px picture. The icon and its title carry it — the same trade the
    snapshot and fullscreen buttons have always made, and the reason the button
-   grew a title attribute. */
-@media (max-width: 767.98px) {
+   grew a title attribute. The same phone held sideways is wide and its picture
+   is not: the label there left no room for the toggles beside it (#827). */
+@media (max-width: 767.98px), (max-height: 499.98px) {
 	.mj-pv-bar .mj-hud-btn span {
 		display: none;
 	}
@@ -6962,11 +7041,15 @@ body.mj-fill main.mj-fullbleed > :not(.mj-player) {
 	pointer-events: none;
 }
 
+/* On the band and not in the playhead, so it can stop at the band's ends, which
+   clip it, while the line goes on to them (#833). Half of it is 2.5 characters
+   of HH:MM and its padding. */
 .rec-head-t {
 	position: absolute;
-	top: 12px;
-	left: 50%;
+	top: 9px;
+	left: clamp(2.5ch + 6px, var(--rec-at, 50%), 100% - 2.5ch - 6px);
 	transform: translateX(-50%);
+	pointer-events: none;
 	background: var(--bs-body-color);
 	color: var(--bs-body-bg);
 	font-family: var(--bs-font-monospace);
@@ -9622,6 +9705,11 @@ body > main > .container > form > .mj-foot {
 	color: var(--bs-secondary-color);
 }
 
+.mj-trig-t > .form-select {
+	width: auto;
+	margin-top: 0.5rem;
+}
+
 /* Dimmed rather than hidden: a switch that vanishes when the camera cannot act
    on it takes the explanation with it. */
 .mj-trig-off .mj-trig-t > b,
@@ -11346,6 +11434,9 @@ body > main > .container > form > .mj-foot {
 }
 .mj-ct-name {
 	width: 9rem;
+}
+.mj-ct-way {
+	width: auto;
 }
 .mj-ct-co {
 	font-variant-numeric: tabular-nums;

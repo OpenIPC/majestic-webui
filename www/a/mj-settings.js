@@ -1063,8 +1063,15 @@
 		return f.control.value;
 	}
 
+	// The night's own exposure compensation and DRC, previewed as the isp keys
+	// are (liveDocOf).
+	const nightLive = (f) => f.dot.indexOf('nightMode.') === 0;
+
 	function liveDefault(f) {
 		const d = f.schema ? f.schema.default : undefined;
+		// Unset is a state of its own for these, and 0 is not it: the night
+		// values follow the day's, and DRC is the tuning's own.
+		if (d === undefined && (nightLive(f) || f.dot === 'isp.drc')) return '';
 		if (d === undefined) return liveValue(f);
 		return f.type === 'boolean' ? (toBool(d) ? 1 : 0) : d;
 	}
@@ -1163,7 +1170,9 @@
 	// them as combined settings (mirror and flip need each other; the four
 	// colour knobs are one call), and they have no "drop".
 	//
-	// The isp keys go in only when they have something to say. The camera
+	// The isp keys, and the two night values (nightMode.*), go in only when
+	// they have something to say. An unset night value follows the day's, and
+	// its slider stands at 0: sent untouched, it would hold the night at 0. The camera
 	// previews them through a table it reads before the config, and a key named
 	// in a document is a key that table now holds -- so sending all of them on
 	// every drag would pin the untouched ones too, and dehaze among them would
@@ -1184,7 +1193,7 @@
 		for (const f of state.fields) {
 			if (!isLive(f)) continue;
 			let v;
-			if (f.dot.indexOf('isp.') !== 0) {
+			if (f.dot.indexOf('isp.') !== 0 && !nightLive(f)) {
 				v = want ? want(f) : liveSaved(f);
 			} else if (want && !liveIsSaved(f, want)) {
 				livePreviewed.add(f.dot);
@@ -2064,8 +2073,25 @@
 	// picture they dock BESIDE it, into space the band has anyway; under it
 	// they would add a row partway through the shrink, and the picture would
 	// have to jump smaller to pay for it. Where there is no room — a phone,
-	// where the picture is already as wide as the column — they stay under it,
-	// and the picture is sized to leave them the room.
+	// where the picture is already as wide as the column — they stay under it
+	// only while that costs the picture little of its width: with the White
+	// switch, its dimmer and the daylight sentence they are 209px of a 285px
+	// band (#827).
+	//
+	// Otherwise they are left behind on the page, after the spacer, and scroll
+	// away. If a compact set of them fits beside a picture half the column wide,
+	// in a third of the window, it takes its place there once the page has
+	// carried them under where the band will end. Not before: beside the picture
+	// they give up the height they had on the page, and until that height is
+	// behind the band it would show as an empty strip. The daylight sentence is
+	// not in the compact set; it is on the page, a scroll up.
+	//
+	// A phone's browser hides and shows its toolbar as the page scrolls, and
+	// each time the window changes height. That is not a new window: measured
+	// as one, the picture sprang back to its full size mid-scroll. On a touch
+	// screen a change of height alone, no bigger than a toolbar, leaves the band
+	// as it was until it lets go. Not right after a change of width: a phone
+	// being turned reports heights on the way that it does not keep.
 	//
 	// Covering what scrolls under it is this design's price, so while pinned
 	// every element of the form but the band's own carries the band's height
@@ -2092,13 +2118,63 @@
 		// The room the docked toggles need beside the picture: .mj-pin-side
 		// gives the mount this as its minimum width, plus the column gap.
 		const SIDE = 10.5;
+		// And the least the compact ones take: two short switches abreast.
+		const MINI = 9;
+		// Four of them in one row.
+		const MINI_ROW = 18.5;
 		let pinned = false;
 		let full = 0;
 		let resized = false;
 		let pending = false;
+		// The window the pinned band is sized for.
+		let winW = 0;
+		let winH = 0;
+		let turned = -Infinity;
+		// The height of the toggles as a column, once they have been one.
+		let column = 0;
+		// The band with the compact toggles beside the picture, where that is
+		// how it ends: the picture's width and the band's height. Null where
+		// it is not.
+		let mini = null;
+		const sizeUp = () => {
+			if (winW && window.innerWidth !== winW) turned = performance.now();
+			winW = window.innerWidth;
+			winH = window.innerHeight;
+		};
+		const toolbarOnly = () => touch && window.innerWidth === winW &&
+			performance.now() - turned > 1000 &&
+			Math.abs(window.innerHeight - winH) < winH * 0.25;
+		const touch = !!window.matchMedia &&
+			window.matchMedia('(pointer: coarse)').matches;
 
 		const rem = () => parseFloat(getComputedStyle(document.documentElement).fontSize) || 16;
 		const docked = () => !!rtMount && !rtMount.hidden;
+		const behind = () => !!rtMount && rtMount.parentNode !== pin;
+		// Not offsetHeight, which rounds: two of those added up made the page a
+		// pixel shorter as the band took hold, and it scrolled by that pixel.
+		const tall = (n) => n.getBoundingClientRect().height;
+		// What the toggles take of the page, their margin included, wherever
+		// they are.
+		const rtHeight = () => docked()
+			? tall(rtMount) + (parseFloat(getComputedStyle(rtMount).marginTop) || 0) : 0;
+		// Into the band or out of it, after the spacer. Only when that is a
+		// move: taking a control out of the document takes the keyboard focus
+		// off it, so what had the focus is given it back.
+		const carry = (into) => {
+			if (!rtMount || into === !behind()) return;
+			const had = rtMount.contains(document.activeElement) ? document.activeElement : null;
+			if (into) pin.appendChild(rtMount);
+			else gap.after(rtMount);
+			if (had) had.focus({ preventScroll: true });
+		};
+		// The band and what it left behind: the height the page keeps.
+		const whole = () => tall(pin) + (behind() ? rtHeight() : 0);
+		// The picture's width below which its own bar runs off it. The bar is
+		// inset by the same amount on both sides.
+		const least = () => {
+			const bar = stage.querySelector('.mj-pv-bar');
+			return dock && bar ? dock.bare() + stage.offsetWidth - bar.clientWidth : 0;
+		};
 
 		// The size the band would have unpinned, read while it is pinned.
 		// Everything the band changed comes off for one synchronous read and
@@ -2129,7 +2205,7 @@
 				stage.classList.add('mj-live-docked');
 				rtMount.hidden = false;
 			}
-			full = pin.offsetHeight;
+			full = whole();
 			pin.className = cls;
 			stage.style.width = width;
 			stage.classList.toggle('mj-live-docked', wasDocked);
@@ -2137,18 +2213,71 @@
 			root.style.overflowAnchor = anchor;
 		};
 
+		// The compact toggles measured in place beside the picture they would
+		// stand by, or null where they do not fit. Leaves them in the band.
+		// Beside a picture half the column wide first; a phone held sideways
+		// has no height for two rows of switches, and a picture that leaves
+		// them the width of one row.
+		const tryMini = (room) => {
+			const third = winH / 3;
+			const min = Math.max(least(), 1);
+			const half = Math.max(min, Math.min(room / 2, third * 16 / 9));
+			const row = Math.max(min, room - 12 - MINI_ROW * rem());
+			const width = stage.style.width;
+			let fit = null;
+			carry(true);
+			pin.classList.add('mj-pin-mini');
+			for (const w of [half, Math.min(half, row)].map(Math.floor)) {
+				if (room - w < MINI * rem() + 12) continue;
+				stage.style.width = w + 'px';
+				const col = tall(rtMount);
+				const h = Math.max(col, w * 9 / 16);
+				// No height is no switches: the monitor drives them all, and
+				// the sentence saying so is all there is.
+				if (!col || h > third) continue;
+				fit = { w, h };
+				break;
+			}
+			pin.classList.remove('mj-pin-mini');
+			stage.style.width = width;
+			return fit;
+		};
+
 		// Beside the picture or under it, judged on the compact size. Made
 		// when a trip down the page begins and again after a resize, and never
 		// by scrolling alone, so the toggles do not change sides partway
 		// through the shrink.
 		const decide = (room, floor) => {
-			pin.classList.toggle('mj-pin-side',
-				room - floor * 16 / 9 >= SIDE * rem() + 12);
+			mini = null;
+			pin.classList.remove('mj-pin-mini');
+			const side = room - Math.max(least(), floor * 16 / 9) >= SIDE * rem() + 12;
+			pin.classList.toggle('mj-pin-side', side);
+			if (!docked()) {
+				carry(true);
+				return;
+			}
+			// Left behind they are a row, so a column is measured in place.
+			if (side) {
+				if (!column) carry(true);
+				if (!behind()) column = rtMount.offsetHeight;
+			}
+			// Beside it they stand in a column, which on a phone held sideways
+			// is most of the window's height. Under it they may cost it a
+			// tenth of its width.
+			const under = (floor - rtHeight()) * 16 / 9;
+			const stay = side ? column <= winH * 0.55
+				: under >= Math.max(room * 0.9, Math.min(room, least()) * 0.85);
+			if (!stay) {
+				pin.classList.remove('mj-pin-side');
+				mini = tryMini(room);
+			}
+			carry(stay);
 		};
 
 		const unpin = () => {
 			pinned = false;
-			pin.classList.remove('mj-live-pinned', 'mj-pin-side');
+			mini = null;
+			pin.classList.remove('mj-live-pinned', 'mj-pin-side', 'mj-pin-mini');
 			stage.style.width = '';
 			gap.style.height = '';
 			host.style.removeProperty('--mj-pin-reach');
@@ -2164,32 +2293,71 @@
 			if (s <= 0) {
 				if (pinned) unpin();
 				resized = false;
-				full = pin.offsetHeight;
+				full = whole();
 				return;
 			}
 			const room = pin.clientWidth;
+			// Sizing the band anew moves the toggles in and out to measure
+			// them. The browser is kept from scrolling the page after any of
+			// it until the spacer has made up the height again: turned on its
+			// side and back, a phone lost its place by half a window.
+			const root = document.documentElement;
+			const anchor = root.style.overflowAnchor;
+			const anew = !pinned || resized;
+			let sized = false;
+			if (anew) root.style.overflowAnchor = 'none';
 			if (!pinned) {
 				resized = false;
-				full = pin.offsetHeight;
+				full = whole();
+				sizeUp();
+				sized = true;
 				pinned = true;
 				pin.classList.add('mj-live-pinned');
-				decide(room, Math.min(full, Math.round(window.innerHeight * 0.42)));
+				decide(room, Math.min(full, Math.round(winH * 0.42)));
 			} else if (resized) {
 				resized = false;
-				remeasure();
-				decide(room, Math.min(full, Math.round(window.innerHeight * 0.42)));
+				if (!toolbarOnly()) {
+					sizeUp();
+					sized = true;
+					remeasure();
+					decide(room, Math.min(full, Math.round(winH * 0.42)));
+				}
 			}
-			const floor = Math.min(full, Math.round(window.innerHeight * 0.42));
+			// The compact toggles come in when the page's own have gone under
+			// where the band will end, and go back out at the same offset.
+			const beMini = !!mini && docked() && s >= full - mini.h;
+			if (mini) {
+				pin.classList.toggle('mj-pin-mini', beMini);
+				carry(beMini);
+			}
+			const floor = mini ? Math.round(mini.w * 9 / 16)
+				: Math.min(full, Math.round(winH * 0.42));
 			const side = pin.classList.contains('mj-pin-side');
-			const band = Math.max(floor, full - s);
+			// Toggles left behind took their height with them.
+			const top = full - (behind() ? rtHeight() : 0);
+			const band = Math.max(Math.min(floor, top), top - s);
 			// What of the band the picture may have: all of it beside the
-			// toggles, all but their row under them.
-			const under = !side && docked() ? pin.offsetHeight - stage.offsetHeight : 0;
+			// toggles or without them, all but their row under them, and never
+			// less than its bar needs.
+			const under = !side && !behind() ? rtHeight() : 0;
 			const beside = side && docked() ? SIDE * rem() + 12 : 0;
-			const w = Math.min(room - beside, (band - under) * 16 / 9);
+			const w = beMini ? mini.w
+				: Math.min(room - beside, Math.max(least(), (band - under) * 16 / 9));
 			stage.style.width = Math.max(0, Math.floor(w)) + 'px';
 			const h = pin.offsetHeight;
-			gap.style.height = Math.max(0, full - h) + 'px';
+			gap.style.height = Math.max(0, full - whole()) + 'px';
+			if (anew) {
+				// Laid out while it is still off, or the next frame does it.
+				gap.getBoundingClientRect();
+				root.style.overflowAnchor = anchor;
+				// Just after a turn the band still has the other way's width,
+				// and a phone zooms out to show what sticks out: 390x760 said
+				// it was 977 high. Sized now, so ask again.
+				if (sized && (window.innerHeight !== winH || window.innerWidth !== winW)) {
+					resized = true;
+					later();
+				}
+			}
 			// Plus the 0.5rem the band is pinned below the top, and the 0.5rem
 			// of surface it draws under itself.
 			host.style.setProperty('--mj-pin-reach', 'calc(' + h + 'px + 1rem)');
@@ -2284,6 +2452,12 @@
 
 		// What the bar needs to hold everything, the toggles included at
 		// their remembered cost.
+		const bare = () => {
+			const extras = movable();
+			const rest = [...bar.children].filter(n => !n.hidden && extras.indexOf(n) < 0);
+			return rest.reduce((w, n) => w + Math.max(n.scrollWidth, n.offsetWidth), 0) +
+				gap * Math.max(0, rest.length - 1);
+		};
 		const needed = () => {
 			const extras = movable();
 			if (!docked) cost = widthOf(extras.filter(n => !n.hidden));
@@ -2362,6 +2536,9 @@
 			// what the band would be unpinned without the frame this needs
 			// to find out by moving them.
 			fits: () => needed() <= bar.clientWidth,
+			// What the bar needs for the player's own controls, without the
+			// toggles.
+			bare,
 		};
 	}
 
@@ -2765,7 +2942,19 @@
 			const lbl = btn.querySelector('span');
 			if (!lbl || getComputedStyle(lbl).display !== 'none') return;
 			btn.dataset.tip = lbl.textContent;
+			btn.style.removeProperty('--mj-tip-x');
 			btn.classList.add('mj-cmp-tip');
+			// Centred on the button, then moved as far as it takes to stay on
+			// the picture, which clips it: with one stream the button is the
+			// first thing on the bar, and the bubble read "D TO COMPARE" (#833).
+			const stage = btn.closest('.mj-pv-stage');
+			const w = parseFloat(getComputedStyle(btn, '::after').width) || 0;
+			if (stage && w) {
+				const s = stage.getBoundingClientRect(), b = btn.getBoundingClientRect();
+				const at = b.left + (b.width - w) / 2;
+				const to = Math.max(s.left + 4, Math.min(at, s.right - 4 - w));
+				btn.style.setProperty('--mj-tip-x', (to - at) + 'px');
+			}
 			clearTimeout(tipTimer);
 			tipTimer = setTimeout(() => btn.classList.remove('mj-cmp-tip'), 2000);
 		};
@@ -5582,7 +5771,7 @@
 
 	// The line editor: counting lines on the picture, each with an arrow into
 	// its "in" side, and the list of them beside it. The field is the
-	// camera's one string ("[name:]x1,y1,x2,y2;..."), hidden, and every edit
+	// camera's one string ("[name:]x1,y1,x2,y2[,in|,out];..."), hidden, and every edit
 	// rewrites it whole through MajesticLine -- which never writes a string
 	// the camera would refuse, because the camera refuses ALL the lines over
 	// one bad entry and says so nowhere but its log.
@@ -5659,11 +5848,12 @@
 						(LN.verdict(l, SG.base(), sp) ? ' mj-ct-dead' : '') });
 					mk('line', { x1, y1, x2, y2, class: 'mj-ct-hit' }, grp).dataset.i = i;
 					mk('line', { x1, y1, x2, y2, class: 'mj-ct-stroke' }, grp);
-					const a = LN.inArrow({ x1, y1, x2, y2 }, 28);
+					// The way that is counted: out, for a line that counts only that.
+					const a = LN.inArrow(l.only === 'out' ? LN.flip({ x1, y1, x2, y2 }) : { x1, y1, x2, y2 }, 28);
 					mk('line', { x1: a.x1, y1: a.y1, x2: a.x2, y2: a.y2, class: 'mj-ct-in',
 						'marker-end': 'url(#mj-ct-arrow)' }, grp);
 					const t = mk('text', { x: a.x2 + 4, y: a.y2 + 4, class: 'mj-ct-label' }, grp);
-					t.textContent = l.name + ' · in';
+					t.textContent = l.name + ' · ' + (l.only ? l.only + ' only' : 'in');
 					for (const [end, cx, cy] of [[1, x1, y1], [2, x2, y2]]) {
 						const h = mk('circle', { cx, cy, r: 7, class: 'mj-ct-grip' }, grp);
 						h.dataset.i = i;
@@ -5714,6 +5904,24 @@
 				const co = el('span', 'small text-secondary mj-ct-co');
 				co.textContent = [l.x1, l.y1, l.x2, l.y2].map((v) => Math.round(v)).join(', ');
 				row.appendChild(co);
+				if (sp.ways) {
+					const way = el('select', 'form-select form-select-sm mj-ct-way');
+					way.setAttribute('aria-label', 'What ' + l.name + ' counts');
+					for (const [v, t] of [['', 'Both ways'], ['in', 'In only'], ['out', 'Out only']]) {
+						const o = el('option');
+						o.value = v;
+						o.textContent = t;
+						way.appendChild(o);
+					}
+					way.value = l.only;
+					way.addEventListener('change', () => {
+						const ls2 = read();
+						if (!ls2[i]) return;
+						ls2[i].only = way.value;
+						write(ls2);
+					});
+					row.appendChild(way);
+				}
 				const flip = el('button', 'btn btn-sm btn-outline-secondary');
 				flip.type = 'button';
 				flip.textContent = 'Swap in/out';
@@ -9294,7 +9502,8 @@
 		return { dwell: {
 			pin: IRCUT.sensorDwell(state.schema, 'lightSensorPin'),
 			adc: IRCUT.sensorDwell(state.schema, 'adcReadout'),
-		}, adcUnit: (IRCUT.lightAdc(nightCfg(), state.schema) || {}).unit };
+		}, adcUnit: (IRCUT.lightAdc(nightCfg(), state.schema) || {}).unit,
+		ranges: IRCUT.gainRanges(state.schema) };
 	}
 
 	// The settings whose value decides what the filter test measures: which pad

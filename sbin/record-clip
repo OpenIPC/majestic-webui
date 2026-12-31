@@ -1,0 +1,111 @@
+#!/bin/sh
+#
+# A clip the camera records itself, watched so that it never takes the memory
+# the camera runs on.
+#
+#     record-clip 10 /tmp/some.mp4     record ten seconds into that file
+#     record-clip --room               is there memory for a picture?
+#
+# 0 is a whole clip in the file, or yes. 1 is a camera that would not record,
+# 2 too little memory; both say why on stdout and leave no file.
+#
+# No card and no recorder needed: /video.mp4 holds the muxer up for as long as
+# the request is open. No ?pre= either: a lone request gets no run-up, and the
+# camera spends megabytes on keeping one all the same.
+
+MEMINFO=/proc/meminfo
+FILES=/tmp
+# Kilobytes that must be left for a clip to go on or a picture to be taken. A
+# picture is 50 KB to send and several megabytes to make: on an emulated T31N
+# at 1080p one asked for with 3.5 MB left hung the camera.
+SPARE=8192
+
+# A clip is a file in RAM until it is sent. On a camera with 30 MB for Linux a
+# long one takes the memory the running programs' own code is read into, and the
+# camera stops answering until its power is cut. What is counted is what can
+# still be given out: free pages and the page cache, without what /tmp holds.
+# Some kernels (SSC373, SSC375) do not say what /tmp holds and leave it in the
+# cache. There it is measured, all of it: another sender's clip may be in it
+# too. Nor can files there use the memory kept for the video hardware (CmaFree),
+# which is counted as free.
+roomy() {
+	kb=''
+	grep -q '^Shmem: *[1-9]' "$MEMINFO" || kb=$(du -skx "$FILES" 2>/dev/null | cut -f1)
+	awk -v spare="$SPARE" -v files="$kb" '
+		/^(MemFree|Buffers|Cached):/ { n += $2 }
+		/^Shmem:/ { n -= $2 }
+		/^CmaFree:/ { cma = $2 }
+		END { if (files != "") n -= files + cma; exit !(n >= spare) }' "$MEMINFO"
+}
+
+if [ "$1" = --room ]; then
+	roomy && exit 0
+	echo "Too little memory for a picture"
+	exit 2
+fi
+
+secs=$1
+file=$2
+case "$secs" in
+'' | *[!0-9]*) secs='' ;;
+esac
+if [ -z "$secs" ] || [ -z "$file" ]; then
+	echo "Usage: $0 <seconds> <file> | --room"
+	exit 1
+fi
+
+pid=''
+quit() {
+	[ -n "$pid" ] && kill "$pid" 2>/dev/null
+	rm -f "$file" "$file.http"
+	exit 1
+}
+trap quit INT TERM
+
+short() {
+	rm -f "$file" "$file.http"
+	echo "Too little memory for a clip of ${secs} s"
+	exit 2
+}
+
+: > "$file" || exit 1
+roomy || short
+
+# The deadline is the clip plus half a minute: ?duration= counts media rather
+# than wall clock, the first fragment can be a GOP away, and the cut lands on a
+# whole fragment after that.
+curl --silent --max-time $((secs + 30)) --output "$file" --write-out '%{http_code}' \
+	"localhost/video.mp4?duration=${secs}" > "$file.http" &
+pid=$!
+while kill -0 "$pid" 2>/dev/null; do
+	if ! roomy; then
+		kill "$pid" 2>/dev/null
+		wait "$pid" 2>/dev/null
+		short
+	fi
+	sleep 1
+done
+wait "$pid"
+rc=$?
+pid=''
+# Asked once more: the last of it may have come since the last look.
+roomy || short
+
+http=$(cat "$file.http")
+rm -f "$file.http"
+# curl writes the status the moment the headers arrive, so a transfer that
+# stalls or hits the deadline after a 200 leaves a partial file behind a
+# successful-looking code. Its exit status is what says the body arrived whole,
+# and a half-written video is worse than none: it plays up to the point where
+# it stops, and nothing about it says it was cut. An empty 200 is a refusal
+# too: the shape a torn-down pipeline leaves behind.
+if [ "$rc" -ne 0 ]; then
+	rm -f "$file"
+	echo "The clip did not arrive whole (curl exit ${rc})"
+	exit 1
+fi
+if [ "$http" != 200 ] || [ ! -s "$file" ]; then
+	rm -f "$file"
+	echo "The camera would not record a clip (HTTP ${http:-none})"
+	exit 1
+fi

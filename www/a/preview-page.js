@@ -218,7 +218,12 @@
 	const chain = window.MajesticChain.make({
 		start: (token) => attachRung(token),
 		starting: () => startingRung(),
-		codecFor: () => cfgCodec[stream ? 1 : 0],
+		// The source's own word first. The configuration is camera 0's, and a
+		// second sensor or a webcam can send another codec.
+		codecFor: () => {
+			const info = curStreamInfo();
+			return (info && info.codec) || cfgCodec[stream ? 1 : 0];
+		},
 		onExhausted: (kind, detail) => {
 			// A walk that ran out leaves a working picture on screen, the
 			// camera's substitute, and that is not this page's floor to replace.
@@ -496,6 +501,9 @@
 		if (bits[0] === 'unreachable') {
 			return 'The camera stopped sending the ' + ch + '.';
 		}
+		if (bits[0] === 'silent') {
+			return 'The camera is not sending the ' + ch + '.';
+		}
 		// The software-decode rung could not fetch its decoder — no route out
 		// of the network, most likely, which is an ordinary state for a camera
 		// rather than a fault. Say what happened rather than blaming the
@@ -611,6 +619,15 @@
 	// inherit assumptions nobody checked. Each site below says which kind it
 	// means; the three that are not mechanical are called out where they are.
 	let player = null, liveKind = null;
+	// The source of the picture on screen. `camera` is the one asked for, and
+	// between a press of another source and its first picture they differ.
+	let liveCamera = 0;
+	function otherSource() { return !!swap.playing() && liveCamera !== camera; }
+	// How long another source has to show something. A trial says nothing while
+	// its socket stays open and silent, and behind a picture of the same source
+	// that costs nobody anything; behind another's it would leave that one up
+	// for good. Longer than the software decoder takes to arrive (8 s at most).
+	const SOURCE_WAIT_MS = 12000;
 	// Carried across a transport switch, because a new player starts from its
 	// defaults and the user's choices should outlive the machinery.
 	let stream = 0, audioOn = false, vol = 1;
@@ -1224,6 +1241,12 @@
 		// — the flicker this whole change removes, reintroduced at the last
 		// step.
 		open: (kind, el, id, onState) => {
+			if (otherSource()) {
+				// To a trial that has since been replaced this says nothing.
+				setTimeout(() => {
+					if (!swap.isLive(id)) onState('mjpeg', 'silent');
+				}, SOURCE_WAIT_MS);
+			}
 			const opts = Object.assign(
 				// `stream` is the id on the wire (3*camera + subtype); the
 				// MJPEG rung wants the camera instead, because there is one
@@ -1249,6 +1272,7 @@
 			hideTapPlay();
 			player = swap.player();
 			liveKind = kind;
+			liveCamera = camera;
 			liveEl = swap.element();
 			// From what is playing rather than from what was clicked: a retry
 			// out of the fallback starts the chain from the preferred
@@ -1335,7 +1359,7 @@
 				// one place now (MajesticTransport.durable), asked here and by
 				// the live-player branch below (#402).
 				if (MajesticTransport.durable(state)) rememberDemotion();
-			} else if (swap.playing() === 'webrtc') {
+			} else if (swap.playing() === 'webrtc' && !otherSource()) {
 				reflectTransport('webrtc');
 				rememberTransport('webrtc');
 			}
@@ -1350,7 +1374,11 @@
 			// had stopped the swap, so there was no live player and every
 			// failure arrived as onExhausted. Now there is one, and the
 			// intention has to be stated.
-			if (liveKind === 'multipart' && fellToMultipart) {
+			//
+			// The other exception is a picture of another source. Keeping it
+			// is not keeping what the viewer had: they pressed another camera,
+			// and would be left watching this one under that one's name.
+			if ((liveKind === 'multipart' && fellToMultipart) || otherSource()) {
 				chain.next(kind, why);
 			}
 		},
@@ -1363,6 +1391,14 @@
 			chain.next(kind, detail);
 		},
 		onLive: (s, d) => {
+			// The source being left has ended while the next one is still being
+			// tried. Its last frame may stay until then, but where to go from
+			// here is that attempt's business, not this player's.
+			if ((s === 'mjpeg' || s === 'fallback' || s === 'busy') &&
+				liveCamera !== camera && (swap.trial() || chain.pending())) {
+				swap.retire();
+				return;
+			}
 			if (s === 'playing') showVideo();
 			// The muted picture is parked on its first frame waiting for a tap
 			// (#317): raise the invitation, and take it down the moment it plays.
@@ -1468,7 +1504,10 @@
 		// the chain — and only when this SOURCE has an MJPEG stream to serve:
 		// offering an <img> a URL the camera answers with nothing would trade a
 		// clear explanation for a broken image icon.
-		if (kind !== 'multipart' && liveKind !== 'multipart' &&
+		//
+		// An MJPEG picture of the source being left is not that rung.
+		const onFloor = liveKind === 'multipart' && !otherSource();
+		if (kind !== 'multipart' && !onFloor &&
 			MajesticTransport.multipartRungFor(mjpegStreamOf(camera))) {
 			// Why we are here, kept for the promotion. A viewer handed the
 			// MJPEG picture in place of the one they asked for is owed the
@@ -1484,13 +1523,15 @@
 		// they have and put the explanation back — taking a picture away in
 		// exchange for a sentence about why there is none is the wrong trade,
 		// and the sentence would be false anyway.
-		if (liveKind === 'multipart' && swap.playing() === 'multipart') {
+		if (onFloor && swap.playing() === 'multipart') {
 			fellToMultipart = detail || fellToMultipart || 'unknown';
 			showStageMsg('fallback', fallbackSentence(fellToMultipart) +
 				' Showing the MJPEG stream.');
 			return;
 		}
-		showFallback(detail);
+		// The MJPEG picture failing too is not the news: the note is about the
+		// stream the viewer asked for, and why that one could not be played.
+		showFallback(kind === 'multipart' && fellToMultipart ? fellToMultipart : detail);
 	}
 
 
@@ -1667,7 +1708,9 @@
 					// Sustained software playback refills the retry budget so the
 					// NEXT drop gets a fresh ladder; the chain judges it on frames
 					// actually decoded, never on the codec announcement.
-					chain.healthy(s);
+					// Not from the source being left: it says nothing about
+					// the one being tried, whose retries would never run out.
+					if (!otherSource()) chain.healthy(s);
 				}
 				// The chip rides every tick, not just when the panel is open —
 				// this is where its fps comes from, and a fresh write also
@@ -2089,6 +2132,13 @@
 			attachPlayer(startingRung());
 			return;
 		}
+		// The player on screen is still another source's: this one's picture has
+		// not come yet. Ask for it again on the new channel, rather than turn
+		// that player to a camera it was not opened for.
+		if (otherSource()) {
+			attachPlayer(startingRung());
+			return;
+		}
 		// The stream_id, not the subtype: every player is attached with one.
 		if (player) player.setStream(wireStream());
 		const t = swap.trial();
@@ -2224,6 +2274,11 @@
 
 	function reflectSource() {
 		sourceInputs.forEach((el) => { el.checked = el.__cam === camera; });
+		// Announced rather than called, like mj-stream-changed: the listener is
+		// optional and this file must not learn what it does.
+		try {
+			window.dispatchEvent(new CustomEvent('mj-source-changed'));
+		} catch (e) {}
 	}
 
 	function buildSourceChooser() {
