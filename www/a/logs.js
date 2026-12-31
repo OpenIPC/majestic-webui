@@ -23,6 +23,7 @@
 	const elPause = $('#log-pause');
 	const elClear = $('#log-clear');
 	const elDownload = $('#log-download');
+	const elReload = $('#log-reload');
 	const elRaw = $('#log-raw');
 
 	const lines = []; // ring buffer of raw syslog lines
@@ -30,7 +31,6 @@
 	let fileLines = null; // the snapshot a file source is showing; null = the live stream
 	let fileState = null; // { text, err }: the note above the lines while a read runs or has failed
 	let fileSeq = 0;      // one read at a time wins: the selection may move on before a slow read lands
-	let fileShown = false; // a file replaced the stream and the gap is not announced yet
 
 	// The file sources logs.cgi emits are "file:<name>" values, where <name> is
 	// one of the whitelist j/logfile.cgi serves -- never a path. The server
@@ -192,6 +192,14 @@
 		sock.binaryType = 'arraybuffer';
 		const dec = new TextDecoder('utf-8');
 		let partial = '';
+		// Every connection opens with the camera's whole backlog, so what an
+		// earlier one collected is about to arrive again, along with whatever was
+		// logged in between. Emptied on open rather than before it: a camera that
+		// does not answer must not cost the reader the lines already here.
+		sock.onopen = () => {
+			lines.length = 0;
+			if (!paused) render();
+		};
 		sock.onmessage = e => {
 			const parts = (partial + dec.decode(new Uint8Array(e.data), { stream: true })).split('\n');
 			partial = parts.pop();
@@ -209,7 +217,7 @@
 		ws = null;
 		// Handlers go before close(): this drop is the page's own doing, and the
 		// fault markers the live handlers would write read as a broken camera.
-		sock.onclose = sock.onerror = sock.onmessage = null;
+		sock.onopen = sock.onclose = sock.onerror = sock.onmessage = null;
 		sock.close();
 	}
 
@@ -220,32 +228,32 @@
 	function applySource() {
 		if (isFile()) {
 			dropWS();
-			fileShown = true;
 			// The raw copy is download.cgi's job; the path here is built only from
 			// the names logs.cgi put in the selector, which are the same whitelist
 			// j/logfile.cgi answers for -- the request never spells a path.
 			elRaw.href = '/cgi-bin/j/download.cgi?path=' + encodeURIComponent('/var/log/' + fileName());
 			elRaw.hidden = false;
+			elReload.hidden = false;
 			loadFile(fileName());
 		} else {
+			const fromFile = fileLines !== null;
 			fileSeq++; // a read still in flight is stale the moment its file is deselected
 			fileLines = null;
 			fileState = null;
 			elRaw.hidden = true;
-			// The stream did not collect while the file was on screen; say so
-			// rather than present the retained buffer as if it were continuous.
-			// Only after a file: a live-to-live switch dropped nothing and has no
-			// gap to confess.
-			if (fileShown) {
-				fileShown = false;
-				if (lines.length) pushLine('--- live log resumed; nothing was collected while a saved file was shown ---');
-			}
+			elReload.hidden = true;
 			connectWS();
 			render();
+			// Where the reader had scrolled to in the file says nothing about the
+			// live log, which is followed from its end.
+			if (fromFile) el.scrollTop = el.scrollHeight;
 		}
 	}
 
 	elSource.addEventListener('change', applySource);
+	// Picking the option already selected fires no change event, so this is the
+	// way back from Clear or a failed read, and to lines written since.
+	elReload.addEventListener('click', () => { if (isFile()) loadFile(fileName()); });
 	elFilter.addEventListener('input', render);
 	elPause.addEventListener('click', () => {
 		paused = !paused;
@@ -254,7 +262,7 @@
 	});
 	elClear.addEventListener('click', () => {
 		// Whatever is on screen: the live buffer, or the snapshot's view of the
-		// file. Selecting the file again re-reads it either way. A read still in
+		// file, which Reload brings back. A read still in
 		// flight is invalidated with the view: left alone it would land after
 		// the clear and quietly repaint the lines just thrown away.
 		if (isFile()) { fileSeq++; fileLines = []; fileState = null; }

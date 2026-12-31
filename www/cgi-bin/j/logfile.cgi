@@ -1,9 +1,9 @@
 #!/bin/sh
 # The tail of one of the persistent syslog files a camera keeps beside its
-# in-RAM buffer: /var/log/messages and the rotated siblings syslogd leaves
-# behind as .1-.4. They exist only where the firmware points syslogd at a
-# file (SYSLOG_FILE in /etc/default/syslogd), which is also where logs.cgi
-# offers a source per file it finds there.
+# in-RAM buffer: /var/log/messages and the rotated siblings kept behind it as
+# .1-.4. The firmware's persistlog service writes and rotates them, and only
+# where SYSLOG_FILE is set in /etc/default/syslogd; syslogd itself stays
+# RAM-only. logs.cgi offers a source per file it finds there.
 #
 # The request never names a path: "file" selects one of five hardcoded names
 # and log_path maps nothing else, so no query can reach outside /var/log, and

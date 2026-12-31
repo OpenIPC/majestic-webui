@@ -3,11 +3,25 @@
 <%
 syslog_defaults=/etc/default/syslogd
 
+# Set the size and leave every other line alone: the same file says whether the
+# log is also kept in a file or forwarded to a collector, and writing it afresh
+# switched both off without a word. Written beside it and moved into place, so
+# a full flash leaves the old settings rather than half of them. awk rather
+# than sed, because it ends a last line that has no newline of its own.
+syslog_set_size() {
+	{ [ ! -f "$1" ] || awk '!/^[ \t]*SYSLOG_SIZE=/' "$1"; } > "$1.new" &&
+		echo "SYSLOG_SIZE=$2" >> "$1.new" &&
+		mv "$1.new" "$1" && return 0
+	rm -f "$1.new"
+	return 1
+}
+
 if [ "$REQUEST_METHOD" = "POST" ]; then
 	size=$POST_syslog_size
 	if echo "$size" | grep -qE '^[0-9]+$' && [ "$size" -ge 16 ] && [ "$size" -le 4096 ]; then
 		mkdir -p /etc/default
-		echo "SYSLOG_SIZE=$size" > "$syslog_defaults"
+		syslog_set_size "$syslog_defaults" "$size" ||
+			redirect_to "$SCRIPT_NAME" "danger" "The log buffer size could not be saved."
 		/etc/init.d/S01syslogd restart >/dev/null 2>&1
 		redirect_to "$SCRIPT_NAME" "success" "Log buffer set to ${size} KiB (existing buffer cleared)."
 	else
@@ -27,9 +41,9 @@ SYSLOG_SIZE=64
 				<option value="majestic">Majestic</option>
 				<option value="kernel">Kernel</option>
 <%
-# Where the firmware points syslogd at a file (SYSLOG_FILE in
-# /etc/default/syslogd), the log also lands in /var/log/messages, with the
-# copies rotation keeps behind it as .1-.4. One source per file that is
+# Where SYSLOG_FILE is set in /etc/default/syslogd, the firmware's persistlog
+# service mirrors syslogd's in-RAM buffer to /var/log/messages and keeps the
+# rotated copies behind it as .1-.4. One source per file that is
 # actually there, so a camera with none serves this selector exactly as
 # before. The names are this fixed list, matched again by j/logfile.cgi;
 # nothing from the request chooses a file. SYSLOG_FILE being configurable is
@@ -55,6 +69,7 @@ for f in messages messages.1 messages.2 messages.3 messages.4; do
 			<button id="log-pause" type="button" class="btn btn-sm btn-outline-secondary">⏸ Pause</button>
 			<button id="log-clear" type="button" class="btn btn-sm btn-outline-secondary">Clear</button>
 			<button id="log-download" type="button" class="btn btn-sm btn-outline-secondary">⬇ Download</button>
+			<button id="log-reload" type="button" class="btn btn-sm btn-outline-secondary" hidden title="Read the file from the camera again">⟳ Reload</button>
 			<a id="log-raw" target="_blank" class="btn btn-sm btn-outline-secondary" hidden title="The whole file, exactly as it is on the camera">⬇ Raw</a>
 			<a href="/cgi-bin/j/dmesg.cgi" target="_blank" class="btn btn-sm btn-outline-secondary" title="Full kernel ring buffer (dmesg)">dmesg</a>
 		</div>
@@ -62,7 +77,7 @@ for f in messages messages.1 messages.2 messages.3 messages.4; do
 	<div id="log" class="border rounded bg-body-tertiary"></div>
 	<p class="text-secondary small mt-1 mb-0">Times are shown in your browser's timezone. The clock in the top bar is the camera's.</p>
 <% if [ -n "$persist" ]; then %>
-	<p class="text-secondary small mt-1 mb-0">A persistent source is a snapshot: it is read when you select it and does not grow. Everything is the live log.</p>
+	<p class="text-secondary small mt-1 mb-0">A persistent source is a snapshot: it is read when you select it, and again when you press Reload. Everything is the live log. Saved times are converted with the camera's current timezone, so lines written before a daylight-saving or timezone change can be off by the difference; Raw has them as written.</p>
 <% fi %>
 	<details class="mt-3">
 		<summary class="text-secondary small">Log buffer size — currently <%= $SYSLOG_SIZE %> KiB</summary>
