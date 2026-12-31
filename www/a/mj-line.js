@@ -135,7 +135,28 @@
 		return Object.assign({}, l, { x1: l.x2, y1: l.y2, x2: l.x1, y2: l.y1 });
 	}
 
-	const api = { spec: spec, nameOk: nameOk, parse: parse, format: format, verdict: verdict, inArrow: inArrow, flip: flip };
+	// What triggered since the last answer, as { lines: {name: true}, zones:
+	// {name: true} }: the events of GET /api/v1/counting `evs` that are not in
+	// `seen`, a Set the caller keeps, which is brought up to date. The first
+	// answer is what happened before anybody was looking, and triggers nothing.
+	// A stay that ends is not a trigger: whoever it was is out of the zone.
+	function triggered(evs, seen) {
+		const now = new Set(), out = { lines: {}, zones: {} };
+		for (const e of Array.isArray(evs) ? evs : []) {
+			if (!e || typeof e !== 'object') continue;
+			const key = [e.t, e.kind, e.line || e.zone, e.id].join('|');
+			now.add(key);
+			if (!seen.known || seen.has(key)) continue;
+			if ((e.kind === 'in' || e.kind === 'out') && e.line) out.lines[e.line] = true;
+			if ((e.kind === 'enter' || e.kind === 'dwell') && e.zone) out.zones[e.zone] = true;
+		}
+		seen.clear();
+		now.forEach((k) => seen.add(k));
+		seen.known = true;
+		return out;
+	}
+
+	const api = { triggered: triggered, spec: spec, nameOk: nameOk, parse: parse, format: format, verdict: verdict, inArrow: inArrow, flip: flip };
 	if (typeof module === 'object' && module.exports) module.exports = api;
 	if (typeof window === 'object') window.MajesticLine = api;
 })();
