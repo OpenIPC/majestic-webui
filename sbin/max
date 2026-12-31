@@ -146,10 +146,10 @@ fi
 
 if [ "$mode" != text ] && [ -z "$snapshot" ]; then
 	snapshot=$workdir/${filename}.jpg
-	wget -q -T1 localhost/image.jpg -O "$snapshot"
+	wget -q -T1 localhost/image.jpg -O "$snapshot" || rm -f "$snapshot"
 
 	if [ ! -s "$snapshot" ]; then
-		echo "Snapshot file not found"
+		echo "The camera did not give a whole picture"
 		exit 1
 	fi
 fi

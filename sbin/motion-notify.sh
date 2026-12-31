@@ -226,7 +226,7 @@ capture_to() {
 		_clip=''
 		;;
 	*)
-		say "$_why"
+		say "${_why:-The recorder was stopped}"
 		rm -rf "$_work"
 		return 1
 		;;

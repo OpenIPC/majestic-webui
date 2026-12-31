@@ -38,6 +38,7 @@ const CLIP = Buffer.from('\x00\x00\x00\x18ftypisomMP4-FROM-THE-RECORDER', 'binar
 // so a rejection can be tested without a rejection being arranged.
 const sent = [];
 const stills = [];
+let stillCut = false;
 // Every ?duration= the senders asked the camera for. The query is the
 // subject of half these checks: a clamp that silently sent 600 to the camera
 // would look exactly like one that worked, since the fake camera answers
@@ -91,9 +92,7 @@ const server = http.createServer((req, res) => {
 				clips.push(req.url);
 				res.writeHead(200, { 'Content-Type': 'video/mp4' });
 				res.write(clipPlan.body);
-				const plan = clipPlan;
-				res.on('close', plan.onDrop);
-				plan.onAsk();
+				clipPlan.onAsk();
 				return;
 			}
 			clips.push(req.url);
@@ -164,6 +163,12 @@ const server = http.createServer((req, res) => {
 			// is half of what sending a clip means, and a check that reads a
 			// list the stills never reach cannot fail.
 			stills.push(url);
+			if (stillCut) {
+				res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': String(IMAGE.length + 4096) });
+				res.write(IMAGE);
+				setTimeout(() => req.socket.destroy(), 30);
+				return;
+			}
 			res.writeHead(200, { 'Content-Type': 'image/jpeg' });
 			res.end(IMAGE);
 			return;
@@ -184,6 +189,9 @@ const server = http.createServer((req, res) => {
 // ------------------------------------------------------------------ rig ---
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'delivery-'));
+// The camera's wget asks once; a desktop's asks again for most of a minute.
+process.env.WGETRC = path.join(tmp, 'wgetrc');
+fs.writeFileSync(process.env.WGETRC, 'tries = 1\n');
 const bin = path.join(tmp, 'bin');
 fs.mkdirSync(bin);
 
@@ -266,9 +274,17 @@ server.listen(0, '127.0.0.1', async () => {
 	const meminfo = path.join(tmp, 'meminfo');
 	const memory = (free) => fs.writeFileSync(meminfo,
 		'MemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: 0 kB\nShmem: 1 kB\n');
+	const memoryAfter = (free) => { memory(free); fs.renameSync(meminfo, meminfo + '.after'); };
 	memory(20000);
+	const held = path.join(tmp, 'held');
+	fs.mkdirSync(held, { recursive: true });
 	const record = rewrite('sbin/record-clip', [
 		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		// Memory comes back as the recorder drops the clip, not when this
+		// server hears about it: that could be after the next look.
+		['short() {\n\trm -f "$file" "$file.http"\n', 'short() {\n\trm -f "$file" "$file.http"\n' +
+			'\t[ -e ' + meminfo + '.after ] && mv ' + meminfo + '.after ' + meminfo + '\n'],
+		['FILES=/tmp', 'FILES=' + held],
 		cam('localhost/video.mp4'),
 	], 'record-clip');
 
@@ -717,11 +733,19 @@ server.listen(0, '127.0.0.1', async () => {
 			// The clip that filled it is gone by the time a picture is asked for.
 			reset();
 			resetMax();
+			memoryAfter(20000);
 			memory(20000);
-			clipPlan = { status: 200, body: CLIP, onAsk: () => memory(8000), onDrop: () => memory(20000) };
+			clipPlan = { status: 200, body: CLIP, onAsk: () => memory(8000) };
 			const p = await run(rec(name + '-filled'), []);
 			check(name + ' sends a picture once the clip is dropped', clips.length === 1 && stills.length === 1 &&
 				p.status === 0, p.status + ' ' + p.stdout);
+			reset();
+			resetMax();
+			stillCut = true;
+			const c = await run(rec(name + '-cut'), ['--image']);
+			stillCut = false;
+			check(name + ' does not send a picture cut short', c.status !== 0 && sent.length === 0 &&
+				/whole picture/.test(c.stdout), c.status + ' ' + sent.length + ' ' + c.stdout);
 		}
 		memory(20000);
 		reset();

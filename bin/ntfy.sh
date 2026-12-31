@@ -136,15 +136,15 @@ if [ "$mode" != text ] && [ -z "$snapshot" ]; then
     if [ "$ntfy_heif" = "true" ]; then
         snapshot=$workdir/${filename}.heif
         content_type="image/heif"
-        wget -q -T1 localhost/image.heif -O "$snapshot"
+        wget -q -T1 localhost/image.heif -O "$snapshot" || rm -f "$snapshot"
     else
         snapshot=$workdir/${filename}.jpg
         content_type="image/jpeg"
-        wget -q -T1 localhost/image.jpg -O "$snapshot"
+        wget -q -T1 localhost/image.jpg -O "$snapshot" || rm -f "$snapshot"
     fi
 
-    if [ ! -e "$snapshot" ]; then
-        echo "Snapshot file not found"
+    if [ ! -s "$snapshot" ]; then
+        echo "The camera did not give a whole picture"
         exit 1
     fi
 fi

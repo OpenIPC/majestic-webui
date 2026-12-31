@@ -14,6 +14,7 @@
 # camera spends megabytes on keeping one all the same.
 
 MEMINFO=/proc/meminfo
+FILES=/tmp
 # Kilobytes that must be left for a clip to go on or a picture to be taken. A
 # picture is 50 KB to send and several megabytes to make: on an emulated T31N
 # at 1080p one asked for with 3.5 MB left hung the camera.
@@ -24,17 +25,21 @@ SPARE=8192
 # camera stops answering until its power is cut. What is counted is what can
 # still be given out: free pages and the page cache, without what /tmp holds.
 # Some kernels (SSC373, SSC375) do not say what /tmp holds and leave it in the
-# cache, so there the clip $1 is taken off by its size.
+# cache. There it is measured, all of it: another sender's clip may be in it
+# too. Nor can files there use the memory kept for the video hardware (CmaFree),
+# which is counted as free.
 roomy() {
-	kb=$(du -k "$1" 2>/dev/null | cut -f1)
-	awk -v spare="$SPARE" -v clip="${kb:-0}" '
+	kb=''
+	grep -q '^Shmem: *[1-9]' "$MEMINFO" || kb=$(du -skx "$FILES" 2>/dev/null | cut -f1)
+	awk -v spare="$SPARE" -v files="$kb" '
 		/^(MemFree|Buffers|Cached):/ { n += $2 }
-		/^Shmem:/ { held = $2 }
-		END { exit !(n - (held > 0 ? held : clip) >= spare) }' "$MEMINFO"
+		/^Shmem:/ { n -= $2 }
+		/^CmaFree:/ { cma = $2 }
+		END { if (files != "") n -= files + cma; exit !(n >= spare) }' "$MEMINFO"
 }
 
 if [ "$1" = --room ]; then
-	roomy '' && exit 0
+	roomy && exit 0
 	echo "Too little memory for a picture"
 	exit 2
 fi
@@ -64,7 +69,7 @@ short() {
 }
 
 : > "$file" || exit 1
-roomy "$file" || short
+roomy || short
 
 # The deadline is the clip plus half a minute: ?duration= counts media rather
 # than wall clock, the first fragment can be a GOP away, and the cut lands on a
@@ -73,7 +78,7 @@ curl --silent --max-time $((secs + 30)) --output "$file" --write-out '%{http_cod
 	"localhost/video.mp4?duration=${secs}" > "$file.http" &
 pid=$!
 while kill -0 "$pid" 2>/dev/null; do
-	if ! roomy "$file"; then
+	if ! roomy; then
 		kill "$pid" 2>/dev/null
 		wait "$pid" 2>/dev/null
 		short
@@ -84,7 +89,7 @@ wait "$pid"
 rc=$?
 pid=''
 # Asked once more: the last of it may have come since the last look.
-roomy "$file" || short
+roomy || short
 
 http=$(cat "$file.http")
 rm -f "$file.http"

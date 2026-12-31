@@ -100,12 +100,15 @@ clip() {
 	_f=$DIR/clip-$1.mp4
 	if [ ! -e "$_f" ]; then
 		_why=$("$RECORD" "$1" "$_f")
-		case $? in
+		_rc=$?
+		case $_rc in
 		0) ;;
 		2) : > "$_f.short" ;;
-		*) say "${_why}; sending the text alone" ;;
+		*) say "${_why:-The recorder was stopped}; sending the text alone" ;;
 		esac
-		[ -e "$_f" ] || : > "$_f"
+		# A recorder that was killed leaves what it had, and half a clip is
+		# not sent. A new file: its curl may still be writing the old one.
+		[ "$_rc" -eq 0 ] || { rm -f "$_f" && : > "$_f"; }
 	fi
 	[ -s "$_f" ] && printf '%s' "$_f"
 }

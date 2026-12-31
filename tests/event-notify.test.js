@@ -27,13 +27,11 @@ let clipDelay = 0;
 let clipBody = 'CLIP';
 let clipStart = () => {};
 let clipEnd = () => {};
-let clipDropped = () => {};
 let history = '';
 const server = http.createServer((req, res) => {
 	if (req.url.startsWith('/video.mp4')) {
 		clips.push(req.url);
 		clipStart(req.url);
-		res.on('close', () => { if (!res.writableFinished) clipDropped(); });
 		setTimeout(() => { clipEnd(); res.writeHead(clipStatus).end(clipBody); }, clipDelay);
 		return;
 	}
@@ -98,12 +96,18 @@ server.listen(0, '127.0.0.1', async () => {
 	];
 	const dir = path.join(tmp, 'spool');
 	const meminfo = path.join(tmp, 'meminfo');
-	const memory = (free, cached, shmem) => fs.writeFileSync(meminfo,
+	const memory = (free, cached, shmem, cma) => fs.writeFileSync(meminfo,
 		'MemTotal: 30448 kB\nMemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: ' + cached +
-		' kB\nSwapCached: 0 kB\nShmem: ' + shmem + ' kB\nSwapFree: 0 kB\n');
+		' kB\nSwapCached: 0 kB\nShmem: ' + shmem + ' kB\nSwapFree: 0 kB\nCmaFree: ' + (cma || 0) + ' kB\n');
+	const memoryAfter = (...m) => { memory(...m); fs.renameSync(meminfo, meminfo + '.after'); };
 	memory(5000, 12000, 1000);
 	const record = rewrite('sbin/record-clip', [
 		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		// Memory comes back as the recorder drops the clip, not when this
+		// server hears about it: that could be after the next look.
+		['short() {\n\trm -f "$file" "$file.http"\n', 'short() {\n\trm -f "$file" "$file.http"\n' +
+			'\t[ -e ' + meminfo + '.after ] && mv ' + meminfo + '.after ' + meminfo + '\n'],
+		['FILES=/tmp', 'FILES=' + dir],
 		['localhost/video.mp4', cam + '/video.mp4'],
 	], 'record-clip');
 	const notify = rewrite('sbin/event-notify.sh', [
@@ -196,10 +200,9 @@ server.listen(0, '127.0.0.1', async () => {
 		const short = Date.now();
 		const filling = run(notify, 'object', 'human');
 		for (let i = 0; i < 100 && !clips.length; i++) await new Promise((r) => setTimeout(r, 20));
-		clipDropped = () => memory(5000, 12000, 1000);
+		memoryAfter(5000, 12000, 1000);
 		memory(1100, 13000, 9000);
 		await filling;
-		clipDropped = () => {};
 		m = messages();
 		check('one that runs out is stopped', Date.now() - short < 4000, Date.now() - short);
 		check('and a picture goes instead, in the memory it gave back', m.length === 1 && m[0].includes('[--image]') &&
@@ -253,6 +256,32 @@ server.listen(0, '127.0.0.1', async () => {
 		clipBody = 'CLIP';
 		m = messages();
 		check('where /tmp is not counted, the clip is', m.length === 1 && m[0].includes('[--image]'), m.join('|'));
+		const other = path.join(dir, 'of-another-sender');
+		reset({ telegram: ['people', 'video'] });
+		fs.mkdirSync(dir, { recursive: true });
+		fs.writeFileSync(other, Buffer.alloc(5 * 1024 * 1024, 1));
+		await run(notify, 'object', 'human');
+		fs.unlinkSync(other);
+		m = messages();
+		check('and so is one another sender holds', clips.length === 0 && m.length === 1 && m[0].includes('[--text]'), m.join('|'));
+		memory(8000, 4000, 0, 6000);
+		reset({ telegram: ['people', 'video'] });
+		await run(notify, 'object', 'human');
+		check('and memory no file there can use is not room', clips.length === 0, clips.join());
+		memory(8000, 4000, 1000, 6000);
+		reset({ telegram: ['people', 'video'] });
+		await run(notify, 'object', 'human');
+		check('which it is where /tmp is counted', clips.length === 1, clips.join());
+
+		// Killed outright, the recorder has no say in what it leaves.
+		const whole = fs.readFileSync(record, 'utf8');
+		exe(record, '#!/bin/sh\n[ "$1" = --room ] && exit 0\necho half > "$2"\nkill -9 $$\n');
+		memory(5000, 12000, 1000);
+		reset({ telegram: ['people', 'video'] });
+		await run(notify, 'object', 'human');
+		exe(record, whole);
+		m = messages();
+		check('half a clip is never sent', m.length === 1 && m[0].includes('[--text]'), m.join('|'));
 		memory(5000, 12000, 1000);
 
 		reset({ telegram: ['people', 'video'] });

@@ -73,7 +73,6 @@ const server = http.createServer((req, res) => {
 		if (clipPlan.onAsk) {
 			res.writeHead(200, { 'Content-Type': 'video/mp4' });
 			res.write(clipPlan.body);
-			res.on('close', clipPlan.onDrop);
 			clipPlan.onAsk();
 			return;
 		}
@@ -189,9 +188,17 @@ server.listen(0, '127.0.0.1', async () => {
 	const meminfo = path.join(tmp, 'meminfo');
 	const memory = (free) => fs.writeFileSync(meminfo,
 		'MemFree: ' + free + ' kB\nBuffers: 0 kB\nCached: 0 kB\nShmem: 1 kB\n');
+	const memoryAfter = (free) => { memory(free); fs.renameSync(meminfo, meminfo + '.after'); };
 	memory(20000);
+	const held = path.join(tmp, 'held');
+	fs.mkdirSync(held, { recursive: true });
 	const record = rewrite('sbin/record-clip', [
 		['MEMINFO=/proc/meminfo', 'MEMINFO=' + meminfo],
+		// Memory comes back as the recorder drops the clip, not when this
+		// server hears about it: that could be after the next look.
+		['short() {\n\trm -f "$file" "$file.http"\n', 'short() {\n\trm -f "$file" "$file.http"\n' +
+			'\t[ -e ' + meminfo + '.after ] && mv ' + meminfo + '.after ' + meminfo + '\n'],
+		['FILES=/tmp', 'FILES=' + held],
 		['localhost/video.mp4', '127.0.0.1:' + port + '/video.mp4'],
 	], 'record-clip');
 
@@ -445,8 +452,9 @@ server.listen(0, '127.0.0.1', async () => {
 		// Filled by the clip itself: dropped, it leaves room for a picture.
 		reset();
 		all3(10, 10, 10);
+		memoryAfter(20000);
 		memory(20000);
-		clipPlan = { status: 200, body: CLIP, onAsk: () => memory(8000), onDrop: () => memory(20000) };
+		clipPlan = { status: 200, body: CLIP, onAsk: () => memory(8000) };
 		await run(build());
 		check('a clip that fills it becomes a picture', sentLines().map((o) => o.file).join() === '--image,--image,--image',
 			JSON.stringify(sentLines()));
