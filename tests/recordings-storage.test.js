@@ -10,6 +10,14 @@
 // The helpers run out of p/common.cgi with a real sh, because the menu guard
 // calls the same shell function the page does; a JavaScript transcription
 // would only test itself.
+//
+// A network mount is the case that shapes the guard. The header renders on
+// every cardless page, and the path may live on an NFS share whose server is
+// gone: stat() then waits for as long as the mount says -- for ever on a
+// default hard mount -- so one dead share would take every page with it. The
+// guard answers a network prefix from /proc/mounts instead of touching it, and
+// the cases below check that the answer comes from the table by pointing at a
+// directory that does not exist.
 'use strict';
 
 const fs = require('fs');
@@ -32,7 +40,12 @@ const helper = grab('has_recording_path');
 
 // `mj_cfg` answers the way the real one does: 0 and the value on stdout,
 // 1 when the daemon says the key is unset, 2 when nothing could be asked.
-function run(pathValue, rc, dirSetup) {
+//
+// `mounts` is the mount table the guard reads, one line per mount in
+// /proc/mounts format, with @DIR@ substituted; without it the real
+// /proc/mounts is used, as on the camera. A case that names a network mount
+// says so through this, because the test host has none of its own.
+function run(pathValue, rc, dirSetup, mounts) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'recstorage-'));
 	try {
 		const target = path.join(dir, 'p11');
@@ -49,7 +62,15 @@ function run(pathValue, rc, dirSetup) {
 			helper,
 			'if has_recording_path; then echo path; fi',
 		].join('\n');
-		return execFileSync('sh', ['-c', script], { encoding: 'utf8' }).trim();
+		const opts = { encoding: 'utf8' };
+		if (mounts !== undefined) {
+			const table = path.join(dir, 'mounts');
+			// Backslash escapes are written literally, so a share mounted where
+			// the path has a space arrives as /proc/mounts spells it.
+			fs.writeFileSync(table, mounts.replace(/@DIR@/g, dir));
+			opts.env = Object.assign({}, process.env, { REC_MOUNTS: table });
+		}
+		return execFileSync('sh', ['-c', script], opts).trim();
 	} finally {
 		fs.rmSync(dir, { recursive: true, force: true });
 	}
@@ -64,6 +85,40 @@ function main() {
 		run('@DIR@/p11', 0, true) === 'path');
 	check('trailing slashes before %F are stripped, not asked about',
 		run('@DIR@/p11///%F', 0, true) === 'path');
+
+	group('a network mount is answered from the mount table, not from the path');
+
+	// The directory does not exist in any of these (dirSetup is false), and the
+	// answer is still yes: the guard must have taken it from /proc/mounts. The
+	// alternative -- a stat on the configured path -- is the stall this guards
+	// against, and it is also what would answer no here.
+	const NFS = '/dev/srv:/export @DIR@/nfs nfs4 rw,addr=10.0.0.9,timeo=50,retrans=1 0 0\n';
+	check('a share that is mounted is not asked whether it can be reached',
+		run('@DIR@/nfs/rec/%F', 0, false, NFS) === 'path');
+	check('a space in the share\'s mount point is read as /proc/mounts spells it',
+		run('@DIR@/my share/%F', 0, false,
+			'/dev/srv:/export @DIR@/my\\040share nfs4 rw 0 0\n') === 'path');
+	check('a CIFS share counts the same way',
+		run('@DIR@/smb/%F', 0, false,
+			'//nas/clips @DIR@/smb cifs rw,username=user 0 0\n') === 'path');
+	check('and so does a share mounted at the configured directory itself',
+		run('@DIR@/share/%F', 0, false,
+			'/dev/srv:/export @DIR@/share nfs4 rw 0 0\n') === 'path');
+	check('a local mount beside it does not ride on the share',
+		run('@DIR@/p11/%F', 0, false,
+			'/dev/srv:/export @DIR@/nfs nfs4 rw 0 0\n') === '');
+
+	group('while a local path still has to be there');
+
+	// Local filesystems do not stall, so the directory check stays: a menu entry
+	// for a partition that is mounted but has no recordings directory on it
+	// would send people to an empty page.
+	check('a local mount without the directory is not an archive',
+		run('@DIR@/p11/%F', 0, false, '/dev/mmcblk0p11 @DIR@ ext4 rw 0 0\n') === '');
+	check('and with the directory it is',
+		run('@DIR@/p11/%F', 0, true, '/dev/mmcblk0p11 @DIR@ ext4 rw 0 0\n') === 'path');
+	check('a prefix that is not an absolute path names nothing mounted',
+		run('rec/%F', 0, true, NFS) === '');
 
 	group('and absence is not turned into a menu item');
 

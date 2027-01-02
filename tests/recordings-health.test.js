@@ -449,6 +449,36 @@ async function main() {
 		check('and the SD-card storage bar stays hidden rather than inventing numbers',
 			env.$('rec-storage-card').hidden === true);
 	}
+
+	// The bar with a card in the slot and the archive somewhere else. A card
+	// mounted and healthy is exactly what the endpoint describes; drawing its
+	// usage beside clips that are on a network share, and estimating footage
+	// left from its free space, would describe the wrong disk.
+	{
+		const card = { present: true, mounted: true, health: 'ok', mountpoint: '/rec',
+			totalKb: 1e7, usedKb: 5e6, availKb: 5e6, recBytes: 1e9, fsErrors: [] };
+		const env = load('ok', metricsWith(0, 0), 'continuous', undefined, {
+			path: '/mnt/nfs/rec/%F', prefix: '/mnt/nfs/rec', card: card,
+		});
+		const ok = await waitFor(() => env.$('rec-clips').innerHTML.indexOf('rec-clip') >= 0);
+		check('a card in the slot does not put its usage beside a share\'s clips', ok);
+		check('so the storage bar is hidden', env.$('rec-storage-card').hidden === true);
+		check('and nothing of the card\'s numbers is drawn',
+			env.$('rec-storage').innerHTML === '',
+			env.$('rec-storage').innerHTML.slice(0, 160));
+	}
+	{
+		// The other half of the same rule: with the archive on the card, the bar
+		// is still the card's bar and has to be drawn.
+		const env = load('ok', metricsWith(0, 0), 'continuous', undefined, {
+			path: '/rec/%F', prefix: '/rec',
+			card: { present: true, mounted: true, health: 'ok', mountpoint: '/rec',
+				totalKb: 1e7, usedKb: 5e6, availKb: 5e6, recBytes: 1e9, fsErrors: [] },
+		});
+		const ok = await waitFor(() => env.$('rec-storage-card').hidden === false);
+		check('a card that holds the archive still gets its storage bar', ok);
+	}
+
 	{
 		// The empty archive has to speak about the storage the camera is
 		// actually configured to use, not send the operator to a page that
@@ -465,25 +495,55 @@ async function main() {
 			/recording storage/.test(note) && !/href="sdcard\.cgi"/.test(note) &&
 			!/\bSD card\b/.test(note), note.slice(0, 240));
 	}
+
+	// A KNOWN card mounted somewhere else is not the archive's storage, and the
+	// page must not call it that, nor print the slot's kernel errors over a
+	// sentence about a network share. This is the case the review asked for.
 	{
-		// A card response without a mountpoint, or a failed card request, does
-		// not prove the archive is on the card. The shared verdict keeps its
-		// unknown-card behaviour, but the page must not call this storage "the
-		// card" or offer the SD-card page for it.
-		for (const [what, extra] of [
-			['an incomplete card response', { card: { present: false } }],
-			['a failed card request', { cardFailed: true }],
-		]) {
-			const env = load('absent', metricsWith(0, 0), 'continuous', undefined, Object.assign({
-				path: '/mnt/mmcblk0p11/%F', prefix: '/mnt/mmcblk0p11',
-				enabled: false, days: [],
-			}, extra));
-			const ok = await waitFor(() => env.$('rec-note').innerHTML.indexOf('Recording is off') >= 0);
-			const note = env.$('rec-note').innerHTML;
-			check(what + ' uses storage-neutral wording', ok &&
-				/recording storage/.test(note) && !/href="sdcard\.cgi"/.test(note) &&
-				!/\bSD card\b/.test(note), note.slice(0, 260));
-		}
+		const card = { present: true, mounted: true, health: 'ok', mountpoint: '/rec',
+			totalKb: 1e7, usedKb: 5e6, availKb: 5e6, recBytes: 1e9,
+			fsErrors: ['mmc0: error -110 whilst initialising SD card'] };
+		const env = load('ok', metricsWith(3, 0), 'continuous', undefined, {
+			path: '/mnt/nfs/rec/%F', prefix: '/mnt/nfs/rec', card: card,
+		});
+		const ok = await waitFor(() => banner(env).indexOf('cannot open') >= 0);
+		const b = banner(env);
+		check('a recorder that cannot open a share says so about the storage', ok &&
+			/cannot open the recording storage/.test(b) && !/\bSD card\b/.test(b),
+			b.slice(0, 240));
+		check('and offers no SD-card page for it', !/href="sdcard\.cgi"/.test(b),
+			b.slice(0, 240));
+		check('and does not print the slot\'s kernel errors under it',
+			b.indexOf('Recent kernel messages about this card') < 0, b.slice(0, 240));
+	}
+
+	// A camera whose card endpoint failed is not a camera known to record
+	// elsewhere: the shared verdict calls the card unknown and speaks about the
+	// SD card, so the page must offer the SD-card page too. Without that the
+	// banner said "cannot open the SD card" with no way to look at it.
+	{
+		const env = load('ok', metricsWith(3, 0), 'continuous', undefined,
+			{ cardFailed: true });
+		const ok = await waitFor(() => banner(env).indexOf('cannot open the SD card') >= 0);
+		check('a card endpoint that failed still leaves the sentence about the SD card',
+			ok, JSON.stringify(banner(env)).slice(0, 240));
+		check('and the SD-card page button goes with it',
+			/href="sdcard\.cgi"/.test(banner(env)),
+			JSON.stringify(banner(env)).slice(0, 300));
+	}
+
+	// The same unknown card in an empty archive: the wording follows the shared
+	// verdict there as well, so the note and the banner name the same storage.
+	{
+		const env = load('absent', metricsWith(0, 0), 'continuous', undefined, {
+			path: '/mnt/mmcblk0p11/%F', prefix: '/mnt/mmcblk0p11',
+			enabled: false, days: [], cardFailed: true,
+		});
+		const ok = await waitFor(() => env.$('rec-note').innerHTML.indexOf('Recording is off') >= 0);
+		const note = env.$('rec-note').innerHTML;
+		check('an unaskable card makes the empty state speak of the card, like the banner does',
+			ok && /the card/.test(note) && /href="sdcard\.cgi"/.test(note),
+			note.slice(0, 260));
 	}
 
 	done();

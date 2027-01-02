@@ -118,11 +118,44 @@ has_mmc_card() { sd_card_name >/dev/null; }
 # cardless page is rendered: give the daemon request a short timeout of its own
 # so a silent daemon cannot add the full default wait to each page. The SD Card
 # page itself still asks has_mmc_card alone -- it only manages a card in the slot.
+#
+# The path itself is only looked at on a local filesystem. On a network mount
+# whose server has gone away stat() waits for as long as the mount tells it to
+# -- for ever on a default hard NFS mount -- and that wait would land in the
+# header of every page, taking the cardless pages with it. The mount table
+# already says the configured prefix is on such a filesystem, so it answers
+# instead, without touching the path: a mount entry is evidence the storage was
+# mounted, and this is a menu guard, not a promise that the archive is readable.
 has_recording_path() {
-	local path prefix
+	local path prefix fstype
 	path=$(mj_cfg records.path 0.5) || return 1
 	prefix=$(printf '%s' "$path" | sed 's/%.*//; s#/*$##')
-	[ -n "$prefix" ] && [ -d "$prefix" ]
+	[ -n "$prefix" ] || return 1
+	case "$prefix" in
+	/*) ;;
+	*) return 1 ;;		# a relative path names nothing the camera mounts
+	esac
+	# The longest mount point containing the prefix, or / itself. /proc/mounts
+	# escapes space, tab, newline and backslash in the mount point as \040,
+	# \011, \012 and \134, so a share mounted below a directory with a space in
+	# its name compares the same way the configured path does.
+	fstype=$(awk -v p="$prefix" '
+		{
+			mp = $2
+			gsub(/\\040/, " ", mp)
+			gsub(/\\011/, "\t", mp)
+			gsub(/\\012/, "\n", mp)
+			gsub(/\\134/, "\\", mp)
+			n = length(mp)
+			hit = (mp == "/" || p == mp || substr(p, 1, n + 1) == mp "/")
+			if (hit && n >= best) { best = n; type = $3 }
+		}
+		END { if (best > 0) print type }' "${REC_MOUNTS:-/proc/mounts}" 2>/dev/null)
+	case "$fstype" in
+	nfs* | cifs | smb* | 9p* | ceph | glusterfs | fuse* | sshfs | davfs* | afs* | ncpfs)
+		return 0 ;;
+	esac
+	[ -d "$prefix" ]
 }
 
 check_password() {

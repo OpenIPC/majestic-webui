@@ -1124,16 +1124,17 @@
 	function cardWritable() { return SV.writable(state.card, state.recorder, state.prefix); }
 
 	// Whether the archive is known to live on the card the SD-card endpoint
-	// describes. recordings.path may point at another mounted filesystem (an
-	// internal eMMC partition, a USB stick, a network mount); storage-verdict
-	// deliberately treats an unknown card as the slot for its warnings, but the
-	// wording and links here must not: only a reported mountpoint containing the
-	// configured prefix earns SD-card language and an SD-card link. When the
-	// location cannot be established, the page speaks about the recording
-	// storage rather than guessing.
+	// describes. records.path may point at another mounted filesystem (an
+	// internal eMMC partition, a USB stick, a network mount), and the wording
+	// and links here follow what the shared verdict says about the same two
+	// inputs: a card reported with a mountpoint that does not contain the
+	// configured prefix is somewhere else, and is not the archive's storage.
+	// A card that could not be asked has no mountpoint to compare with, and
+	// storage-verdict calls that unknown, not "not the card" -- so the
+	// sentence and the SD-card button here must not disagree about it. That
+	// is why this asks SV.onCard() rather than re-deriving the answer.
 	function onSdCard() {
-		return !!(state.card && state.card.mountpoint && state.prefix &&
-			SV.onCard(state.card, state.prefix));
+		return SV.onCard(state.card, state.prefix);
 	}
 
 	// Why there is no new footage, said on the page people actually arrive at.
@@ -1169,9 +1170,13 @@
 	// Kernel complaints about the card, when the endpoint found any. Never
 	// rendered as reassurance: the ring buffer is small, so an error that
 	// stopped recording this morning has usually scrolled out of it by now.
+	//
+	// They are the SD card's kernel messages, though: an archive on a network
+	// mount is not described by them, and printing the slot's errors under a
+	// sentence about the share is a diagnosis of the wrong disk.
 	function cardKernelLines() {
 		const d = state.card;
-		if (!d || !d.fsErrors || !d.fsErrors.length) return '';
+		if (!onSdCard() || !d || !d.fsErrors || !d.fsErrors.length) return '';
 		return '<div class="mt-2"><div class="x-small text-secondary mb-1">Recent kernel messages about this card:</div>' +
 			'<pre class="x-small mb-0" style="white-space:pre-wrap">' + esc(d.fsErrors.join('\n')) + '</pre></div>';
 	}
@@ -1210,7 +1215,11 @@
 		if (!card || !el) return;
 		// Hidden rather than left standing: a card unmounted while the page is
 		// open would otherwise keep showing the space it had when it left.
-		if (!d || !d.mounted || !d.totalKb) { card.hidden = true; return; }
+		// And hidden unless the archive is on that card: a camera recording to
+		// a network share with a card still in the slot would otherwise draw
+		// the card's usage beside these clips and estimate how much footage is
+		// left from the wrong disk's free space.
+		if (!onSdCard() || !d || !d.mounted || !d.totalKb) { card.hidden = true; return; }
 		const total = d.totalKb * 1024, used = d.usedKb * 1024;
 		const rec = Math.min(d.recBytes || 0, used);
 		const other = Math.max(0, used - rec), free = Math.max(0, total - used);
