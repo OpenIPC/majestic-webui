@@ -299,6 +299,7 @@ done) %>
 				<dl class="small list mb-0" id="st-isp"></dl>
 				<div class="small text-secondary" id="st-isp-empty">loading&hellip;</div>
 				<div class="x-small text-secondary mt-2" id="st-daynight" aria-live="polite"></div>
+				<div class="x-small text-secondary" id="st-light-raw" hidden></div>
 			</div>
 		</div>
 	</div>

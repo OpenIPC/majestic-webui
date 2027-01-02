@@ -968,6 +968,15 @@
 				' · IR-cut ' + (s.ircut == null ? '?' : (s.ircut ? 'on' : 'off')) +
 				' · lamp ' + lampWord +
 				srcWord;
+		// What the light sensor reads, next to the mode it led to. 0 is a real
+		// reading -- a dark room -- and an absent gauge is not one, so the line
+		// goes away instead of showing a zero. It is not part of #st-daynight:
+		// that one is a live region, and this number moves on every poll.
+		const lr = $('#st-light-raw');
+		if (lr) {
+			lr.hidden = typeof v.night_adc_raw !== 'number';
+			lr.textContent = lr.hidden ? '' : 'Light sensor reads ' + v.night_adc_raw;
+		}
 		renderIrcut(s);
 		refreshWiring();
 		// Only SigmaStar reports the empty-wakeup run; a sustained one means
