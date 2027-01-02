@@ -226,6 +226,8 @@ printf '%s' \
 		     form that lets this camera fetch it. Same surface as the still's
 		     note. -->
 		<p id="mj-peer-note" class="mj-adapt-toast small" role="status" hidden></p>
+		<!-- Why the lens did not change (preview-lens.js). -->
+		<p id="mj-lens-note" class="mj-adapt-toast small" role="status" hidden></p>
 		<!-- The focus-by-ear readout (preview-focus.js): the two numbers the
 		     sound encodes, for whoever can look, and the one button the sound
 		     cannot replace. Big digits, because the reader is at arm's length
@@ -399,6 +401,13 @@ printf '%s' \
 			     one leaves this empty and it takes no room. -->
 			<span class="mj-hud mj-seg" role="group" aria-label="Source"
 				id="mj-source" hidden></span>
+
+			<!-- Which lens films, on a camera with two on one video input.
+			     Empty and hidden until preview-lens.js finds one, for the
+			     reason #mj-source is. Beside it, because to a viewer it is the
+			     same question: which picture. -->
+			<span class="mj-hud mj-seg" role="group" aria-label="Lens"
+				id="mj-lens" hidden></span>
 
 			<!-- Hidden until preview-page.js finds a second stream, for the
 			     reason #mj-source is: a camera with only Main has nothing to

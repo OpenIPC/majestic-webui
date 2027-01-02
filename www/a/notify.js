@@ -48,10 +48,14 @@
 		notSetUp: 'Not set up yet',
 		ready: 'Ready',
 		partly: 'Partly ready',
-		partlyWhy: 'the camera is not watching for movement',
-		unknownWhy: 'the camera did not say whether it is watching for movement',
+		partlyWhy: 'the camera is not watching for everything switched on below',
+		unknownWhy: 'the camera did not say what it is watching for',
 		checking: 'checking what the camera can do\u2026',
 		onMovement: 'when something moves',
+		onPeople: 'when a person is seen',
+		onVehicles: 'when a vehicle is seen',
+		onLines: 'when someone crosses a line',
+		onReport: 'with a daily count',
 		onRequest: 'when something asks',
 		everyHour: 'every hour',
 		everySixHours: 'every six hours',
@@ -66,6 +70,13 @@
 			'happen. Everything else here works without it.',
 		detectorUnknown: 'The camera did not answer when it was asked whether ' +
 			'it is watching for movement, so this may not happen.',
+		peopleOff: 'The camera is not watching for people, so this cannot happen.',
+		vehiclesOff: 'The camera is not watching for vehicles, so this cannot ' +
+			'happen.',
+		linesOff: 'Counting is off, or no line is drawn, so this cannot happen.',
+		reportOff: 'Counting is off, so there is nothing to report.',
+		eventUnknown: 'The camera did not answer when it was asked whether it ' +
+			'is watching for this, so it may not happen.',
 		switchItOn: 'Switch it on',
 		unsaved: 'This is what Save will set. Until then the camera is still ' +
 			'using the settings it last saved.',
@@ -91,6 +102,47 @@
 			}
 		}
 		return out;
+	}
+
+	/* The triggers that depend on something the camera can be asked about, in
+	 * the order the line names them: which answer each needs, what to say when
+	 * it is no, and the settings tab that changes it. */
+	var NEEDS = [
+		{ key: 'motion', needs: 'motionDetect', when: 'onMovement',
+			off: 'detectorOff', unknown: 'detectorUnknown', tab: 'motionDetect' },
+		{ key: 'people', needs: 'people', when: 'onPeople',
+			off: 'peopleOff', unknown: 'eventUnknown', tab: 'objectDetect' },
+		{ key: 'vehicles', needs: 'vehicles', when: 'onVehicles',
+			off: 'vehiclesOff', unknown: 'eventUnknown', tab: 'objectDetect' },
+		{ key: 'lines', needs: 'lines', when: 'onLines',
+			off: 'linesOff', unknown: 'eventUnknown', tab: 'counting' },
+		{ key: 'report', needs: 'counting', when: 'onReport',
+			off: 'reportOff', unknown: 'eventUnknown', tab: 'counting' }
+	];
+
+	/* What the camera watches for, out of its configuration. A key that is not
+	 * there leaves its answer undefined, which accuses nobody. */
+	function watching(c, get) {
+		var od = get(c, 'objectDetect.enabled');
+		/* Not joined with the one above: counting runs the detector itself,
+		 * with objectDetect.enabled off as well. */
+		var on = get(c, 'counting.enabled');
+		function both(a, b) {
+			if (a === false || b === false) {
+				return false;
+			}
+			return a === undefined || b === undefined ? undefined : true;
+		}
+		return {
+			known: true,
+			motionDetect: get(c, 'motionDetect.enabled') === true,
+			people: both(od, get(c, 'objectDetect.people')),
+			vehicles: both(od, get(c, 'objectDetect.vehicles')),
+			counting: on === undefined ? undefined : on === true,
+			lines: on === undefined ? undefined
+				/* None is an empty string or an empty list. */
+				: on === true && (get(c, 'counting.lines') || '').length > 0
+		};
 	}
 
 	/* The summary half of a reason. The strip says WHY in a few words, beside
@@ -127,36 +179,38 @@
 			return out;
 		}
 
-		/* Movement is the one trigger with a prerequisite, and the prerequisite
-		 * is the detector rather than a memory card: with a card the recorder's
-		 * clip is sent, without one the camera records a few seconds as the
-		 * movement begins. Neither happens if nothing is watching.
+		/* Every trigger but the timer and the links has a prerequisite, and it
+		 * is a detector: motion detection for movement -- not a memory card,
+		 * as without one the camera records a few seconds itself -- and object
+		 * detection or counting for the rest.
 		 *
-		 * Three answers, not two, and the third is why this is written out
-		 * rather than folded into a boolean. `known` false with `asked` false
-		 * is the moment before the camera has replied, and the line says it is
-		 * still looking - which is exactly what the server rendered, so the
-		 * page does not flicker between two claims. `known` false with `asked`
-		 * true is a camera that was asked twice and did not answer: movement
-		 * is NOT counted, because a failed read must never become a promise,
-		 * and the reason says we could not ask rather than accusing the camera
-		 * of a setting nobody has seen.
-		 */
-		var motionWorks = !!trig.motion;
-		var stillAsking = false;
-		if (trig.motion && !cam.known) {
-			if (cam.asked) {
-				motionWorks = false;
-				out.why.motion = t('detectorUnknown');
-				out.why.brief = t('unknownWhy');
-			} else {
-				stillAsking = true;
+		 * Three answers, not two. `known` false with `asked` false is the
+		 * moment before the camera has replied, and the line says it is still
+		 * looking - which is exactly what the server rendered, so the page
+		 * does not flicker between two claims. `known` false with `asked` true
+		 * is a camera that was asked twice and did not answer: the trigger is
+		 * NOT counted, because a failed read must never become a promise, and
+		 * the reason says we could not ask rather than accusing the camera of
+		 * a setting nobody has seen. */
+		var works = {}, stillAsking = false;
+		NEEDS.forEach(function (n) {
+			if (!trig[n.key]) {
+				return;
 			}
-		} else if (trig.motion && cam.known && cam.motionDetect === false) {
-			motionWorks = false;
-			out.why.motion = t('detectorOff');
-			out.why.brief = t('partlyWhy');
-		}
+			if (!cam.known) {
+				if (!cam.asked) {
+					stillAsking = true;
+					return;
+				}
+				out.why[n.key] = t(n.unknown);
+				out.why.brief = t('unknownWhy');
+			} else if (cam[n.needs] === false) {
+				out.why[n.key] = t(n.off);
+				out.why.brief = t('partlyWhy');
+			} else {
+				works[n.key] = true;
+			}
+		});
 
 		/* Nothing is claimed about when until the prerequisite is settled. */
 		if (stillAsking) {
@@ -167,9 +221,11 @@
 		}
 
 		var when = [];
-		if (motionWorks) {
-			when.push(t('onMovement'));
-		}
+		NEEDS.forEach(function (n) {
+			if (works[n.key]) {
+				when.push(t(n.when));
+			}
+		});
 		if (trig.schedule) {
 			when.push(everyWords(s.interval));
 		}
@@ -180,8 +236,8 @@
 		when.push(t('onRequest'));
 
 		out.what = describe(s);
-		out.level = out.why.motion ? 'warn' : 'ok';
-		out.head = out.why.motion ? t('partly') : t('ready');
+		out.level = out.why.brief ? 'warn' : 'ok';
+		out.head = out.why.brief ? t('partly') : t('ready');
 		out.when = join(when);
 		return out;
 	}
@@ -214,7 +270,7 @@
 		return list.slice(0, -1).join(t('comma')) + t('and') + list[list.length - 1];
 	}
 
-	window.NotifyStatus = { verdict: verdict, everyWords: everyWords };
+	window.NotifyStatus = { verdict: verdict, everyWords: everyWords, watching: watching };
 
 	/* ---------------------------------------------------------- the page --- */
 
@@ -254,6 +310,10 @@
 			interval: val(cfg.key + '_interval'),
 			triggers: {
 				motion: on(cfg.key + '_clips'),
+				people: on(cfg.key + '_people'),
+				vehicles: on(cfg.key + '_vehicles'),
+				lines: on(cfg.key + '_lines'),
+				report: on(cfg.key + '_report'),
 				schedule: cfg.schedulable && on(cfg.key + '_crontab')
 			},
 			camera: camera
@@ -274,6 +334,12 @@
 			was.video !== (now.payload === 'video') ||
 			String(was.seconds) !== String(now.seconds) ||
 			was.clips !== now.triggers.motion ||
+			['people', 'vehicles', 'lines', 'report'].some(function (k) {
+				/* Not drawn, it goes round with the form as it was. */
+				return !!el(cfg.key + '_' + k) && !!was[k] !== now.triggers[k];
+			}) ||
+			(!!el(cfg.key + '_report_hour') &&
+				String(was.reportHour) !== val(cfg.key + '_report_hour')) ||
 			(cfg.schedulable && (
 				was.crontab !== on(cfg.key + '_crontab') ||
 				String(was.interval) !== String(now.interval)));
@@ -293,7 +359,7 @@
 
 		/* Rewriting identical markup restarts transitions and drops a text
 		 * selection, so nothing is touched unless it actually moved. */
-		var sig = [v.level, v.head, v.what, v.when, v.why.motion || '', v.why.brief || '',
+		var sig = [v.level, v.head, v.what, v.when, JSON.stringify(v.why),
 			unsaved() ? 'dirty' : ''].join('|');
 		if (sig === shown) {
 			return;
@@ -347,20 +413,21 @@
 			}
 		}
 
-		var row = el('mj-trig-motion');
-		var why = el('mj-trig-motion-why');
-		if (row) {
-			row.classList.toggle('mj-trig-off', !!v.why.motion);
-		}
-		if (why) {
-			if (v.why.motion) {
-				why.innerHTML = v.why.motion +
-					' <a href="camera.cgi?tab=motionDetect">' + t('switchItOn') + '</a>';
-				why.hidden = false;
-			} else {
-				why.hidden = true;
+		NEEDS.forEach(function (n) {
+			var row = el('mj-trig-' + n.key);
+			var why = el('mj-trig-' + n.key + '-why');
+			var said = v.why[n.key];
+			if (row) {
+				row.classList.toggle('mj-trig-off', !!said);
 			}
-		}
+			if (why) {
+				if (said) {
+					why.innerHTML = said + ' <a href="camera.cgi?tab=' + n.tab +
+						'">' + t('switchItOn') + '</a>';
+				}
+				why.hidden = !said;
+			}
+		});
 	}
 
 	/* What the camera can do, asked once and then left alone: it does not change
@@ -389,7 +456,7 @@
 							: undefined;
 						camera = md2 === undefined
 							? { known: false, asked: true }
-							: { known: true, motionDetect: md2 === true };
+							: watching(c2, window.mjGet);
 						/* Painted either way. Giving up silently would leave
 						 * the line saying it was still checking for as long as
 						 * the page stayed open, which is a promise of an answer
@@ -402,7 +469,7 @@
 				}, 15000);
 				return;
 			}
-			camera = { known: true, motionDetect: md === true };
+			camera = watching(c, window.mjGet);
 			paint();
 		}, function () {
 			/* A rejected fetch is not an answer about the camera either, but it
@@ -464,8 +531,26 @@
 		});
 	}
 
+	/* Most cameras that see people see nothing else, and the settings page has
+	 * no switch for what a camera cannot recognise. The row is drawn hidden and
+	 * shown where that switch is, or where this one is already on. */
+	function offerVehicles() {
+		var row = el('mj-trig-vehicles');
+		if (!row || !row.hidden || !window.apiFetch) {
+			return;
+		}
+		window.apiFetch('/api/v1/config.schema.json')
+			.then(function (r) { return r.ok ? r.json() : null; })
+			.then(function (sch) {
+				var f = sch && window.mjGet(sch,
+					'properties.objectDetect.properties.vehicles');
+				row.hidden = !f || !!f['x-hidden'];
+			}, function () { /* stays hidden */ });
+	}
+
 	function wire() {
-		['_enabled', '_video', '_video_seconds', '_clips', '_crontab', '_interval']
+		['_enabled', '_video', '_video_seconds', '_clips', '_crontab', '_interval',
+			'_people', '_vehicles', '_lines', '_report', '_report_hour']
 			.forEach(function (suffix) {
 				var e = el(cfg.key + suffix);
 				if (e) {
@@ -473,6 +558,7 @@
 				}
 			});
 		wireTest();
+		offerVehicles();
 		paint();
 		askCamera();
 	}

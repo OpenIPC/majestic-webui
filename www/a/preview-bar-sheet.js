@@ -20,7 +20,7 @@ window.MajesticBarSheet = (function () {
 	// The groups that leave the bar on a small stage, in the bar's own order.
 	// The Source chooser (a second sensor, a USB webcam) is among them: beside
 	// the stream it is what made the row wrap on a camera that has one.
-	const SHEET = ['mj-detail-ctl', 'mj-area-ctl', 'mj-peer-ctl', 'mj-source', 'mj-audio-ctl', 'mj-talk-ctl',
+	const SHEET = ['mj-detail-ctl', 'mj-area-ctl', 'mj-peer-ctl', 'mj-source', 'mj-lens', 'mj-audio-ctl', 'mj-talk-ctl',
 		'mj-transport-ctl', 'mj-ear-ctl', 'mj-stats-ctl'];
 	const SMALL = '(max-width: 575.98px), (max-height: 480px)';
 
@@ -32,6 +32,7 @@ window.MajesticBarSheet = (function () {
 			['mj-area-ctl', 'Area', 'Draw a box to enlarge part of the picture'],
 			['mj-peer-ctl', 'Another camera', 'Lay another camera’s view of this scene over it'],
 			['mj-source', 'Source', 'Which of this camera’s sensors to show'],
+			['mj-lens', 'Lens', 'Which of the head’s lenses films, for everyone watching'],
 			['mj-snap-row', 'Snapshot', 'Save a full-resolution still'],
 		]],
 		['Stream', [

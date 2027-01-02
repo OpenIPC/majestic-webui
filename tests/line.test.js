@@ -32,6 +32,17 @@ group('the camera\'s string, in and out');
 	check('a drag\'s fractions are written whole', L.format([{ x1: 1.4, y1: 2.6, x2: 3, y2: 4, named: false }]) === '1,3,3,4');
 }
 
+group('a line that counts one direction only');
+{
+	const ways = L.spec({ directions: ['in', 'out'] });
+	const l = L.parse('door:1,2,3,4,in; 5,6,7,8 , out;in:9,9,9,99', ways);
+	check('read', l && l.map((x) => x.only).join() === 'in,out,');
+	check('and written back', L.format(l) === 'door:1,2,3,4,in;5,6,7,8,out;in:9,9,9,99', l && L.format(l));
+	check('swapping its ends keeps it', L.flip(l[0]).only === 'in');
+	check('any other word is refused', L.parse('1,2,3,4,both', ways) === null && L.parse('1,2,3,4,in,out', ways) === null);
+	check('a camera that does not offer it refuses it', L.parse('1,2,3,4,in', SP) === null && !SP.ways);
+}
+
 group('the rules are the camera\'s, from its schema');
 {
 	const none = L.spec(undefined);
@@ -66,6 +77,22 @@ group('lines the camera stores but never counts on');
 	check('outside the picture', /outside/.test(L.verdict({ name: 'a', x1: 2000, y1: 0, x2: 2100, y2: 500 }, MAIN)));
 	check('both ends outside but passing through counts', L.verdict({ name: 'a', x1: -100, y1: 540, x2: 2100, y2: 540 }, MAIN) === null);
 	check('no main size known: only the length is judged', L.verdict({ name: 'a', x1: 2000, y1: 0, x2: 2100, y2: 500 }, null) === null);
+}
+
+group('what triggered since the last answer');
+{
+	const seen = new Set();
+	const e1 = { t: 1, kind: 'in', line: 'door', id: 1 }, e2 = { t: 2, kind: 'enter', zone: 'zone1', id: 1 };
+	const none = (r) => !Object.keys(r.lines).length && !Object.keys(r.zones).length;
+	check('what was there before is not news', none(L.triggered([e1], seen)));
+	const r = L.triggered([e1, e2], seen);
+	check('an entry into a zone is', r.zones.zone1 === true && !Object.keys(r.lines).length);
+	check('and only once', none(L.triggered([e1, e2], seen)));
+	const x = L.triggered([e2, { t: 3, kind: 'out', line: 'door', id: 1 }, { t: 3, kind: 'exit', zone: 'zone1', id: 1 }], seen);
+	check('a crossing is, leaving a zone is not', x.lines.door === true && !x.zones.zone1);
+	check('a restarted camera has none', none(L.triggered([], seen)));
+	check('and its first is news', L.triggered([{ t: 9, kind: 'in', line: 'a', id: 1 }], seen).lines.a === true);
+	check('nor is an answer it cannot read', none(L.triggered(null, seen)));
 }
 
 done();

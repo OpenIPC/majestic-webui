@@ -129,8 +129,16 @@ does **not** share that markup — its live tab is built client-side by
 **Settings-free by design.** It is the page every user of the future multi-user
 system gets, read-only, so nothing on it changes the camera — no night/IR/light
 toggles (those are `wireNightToggles` in mj-settings' Live section), no control
-panels. The one exception is the PTZ pad: steering, not configuration. Every
-setting belongs under `camera.cgi` only.
+panels. The exceptions are the PTZ pad and the choice of a moving head's lens:
+steering, not configuration. Every setting belongs under `camera.cgi` only.
+
+**`preview-lens.js` changes between two lenses on one video input**
+(OpenIPC/majestic#496), beside the Source chooser and only where
+`/api/v1/lens` names a camera with two. They are one camera, so neither is a
+source of its own. The control is there on that camera and on a combined picture
+that contains it, not on the other sensor's. It lights what the camera answers,
+never what was pressed, and asks again every ten seconds, because another viewer
+or a restart can change the lens.
 
 **The picture, and nothing else.** `live.cgi` sets `full_bleed=1`, which asks
 `p/header.cgi`/`p/footer.cgi` for a page with no container, card, status strip or
@@ -328,6 +336,11 @@ pad, or `motor` (`/usr/bin/motor`; profile in
 each press and `ptz_step_delay` sets the milliseconds per micro-step (1..99
 each; unset = 1 and 10). One request moves for about 5 s at most, both axes
 together, and a longer one is shortened: 312 steps at 1 ms, 31 at 10 ms.
+The pad's centre button sends `h=0&v=0`, which moves nothing. On `gpio`, a board
+that can centre its head ships an executable `/usr/sbin/ptz-home`, and that
+request runs it instead. It takes no arguments, its output is discarded, and it
+should return promptly, with a long move left in the background: the pad accepts
+no other press until it returns, or for 8 s.
 `pelco` covers both serial variants — four
 directions, zoom and focus, each a fixed timed pulse — speaking
 `j/ptz.cgi?act=<verb>` against a **closed whitelist**, because the verb becomes a

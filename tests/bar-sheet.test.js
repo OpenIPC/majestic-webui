@@ -15,7 +15,7 @@ vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'www', 'a', 'preview-
 	{ filename: 'preview-bar-sheet.js' });
 const B = sandbox.window.MajesticBarSheet;
 
-const all = ['mj-view-ctl', 'mj-detail-ctl', 'mj-area-ctl', 'mj-peer-ctl', 'mj-source', 'mj-audio-ctl', 'mj-talk-ctl',
+const all = ['mj-view-ctl', 'mj-detail-ctl', 'mj-area-ctl', 'mj-peer-ctl', 'mj-source', 'mj-lens', 'mj-audio-ctl', 'mj-talk-ctl',
 	'mj-transport-ctl', 'mj-ear-ctl', 'mj-stats-ctl'];
 
 group('a small stage');

@@ -284,8 +284,23 @@ elif [ "$sender_list_mn" != "$sender_list_rec" ] ||
 		"$sender_list_mn" "$sender_list_rec" "$sender_list_cgi" >> "$FAILS"
 fi
 
-# And every name needs a program behind it in both scripts that run one.
+# The same list again for what the camera recognises: the worker, and
+# event_hook_wanted, which decides whether that hook is wired.
+sender_list_en=$(sed -n "s/^SENDERS='\([a-z0-9_ ]*\)'.*/\1/p" sbin/event-notify.sh | head -1)
+sender_list_eh=$(sed -n 's/^[[:space:]]*for _eh_name in \([a-z0-9_ ]*\); do$/\1/p' www/cgi-bin/p/common.cgi | head -1)
+if [ -z "$sender_list_mn" ] || [ "$sender_list_en" != "$sender_list_mn" ] ||
+	[ "$sender_list_eh" != "$sender_list_mn" ]; then
+	printf 'the sender lists disagree: motion-notify.sh [%s], event-notify.sh [%s], event_hook_wanted [%s]\n' \
+		"$sender_list_mn" "$sender_list_en" "$sender_list_eh" >> "$FAILS"
+fi
+
+# And every name needs a program behind it in every script that runs one.
 for sender in $sender_list_mn; do
+	grep -q "^	$sender) printf " sbin/event-notify.sh ||
+		printf 'sbin/event-notify.sh: sender %s has no program in sender_bin\n' \
+			"$sender" >> "$FAILS"
+	grep -q "^$sender) bin=" sbin/count-report ||
+		printf 'sbin/count-report: sender %s has no program\n' "$sender" >> "$FAILS"
 	grep -q "^	$sender) printf " sbin/motion-notify.sh ||
 		printf 'sbin/motion-notify.sh: sender %s has no program in sender_bin\n' \
 			"$sender" >> "$FAILS"

@@ -21,9 +21,9 @@ hide_title=1; full_bleed=1
      future multi-user system gets, read-only, so nothing on it changes the
      camera. Every setting -- including the night/IR/light toggles that used
      to sit here -- lives in camera.cgi, whose Live section pairs the same
-     preview with the real-time adjustments. The one exception is the PTZ pad,
-     which steers rather than configures; it stays on the video until the
-     multi-user split decides who may steer.
+     preview with the real-time adjustments. The exceptions are the PTZ pad and
+     the choice of a moving head's lens, which steer rather than configure; they
+     stay on the video until the multi-user split decides who may steer.
 
      No "Stream URLs" link either: it is a menu item under Camera, and a
      second copy under the picture was the only body text on the page. -->
@@ -98,6 +98,9 @@ hide_title=1; full_bleed=1
      which checks for it and falls back to snapshots without it. -->
 <script src="/a/mj-preview.js"></script>
 <script src="/a/preview-peer.js"></script>
+<!-- Which of two lenses films. After preview-page.js, which says what camera is
+     on screen and announces a change of it. -->
+<script src="/a/preview-lens.js"></script>
 <script src="/a/preview-hero.js"></script>
 <script src="/a/preview-bar-sheet.js"></script>
 <!-- Is the camera seeing anything? Nothing the player can answer — a camera on

@@ -67,6 +67,14 @@ fi
 workdir=$(mktemp -d /tmp/max.XXXXXX) || exit 1
 trap 'rm -rf "$workdir"' EXIT INT TERM
 
+# --caption comes first and says what happened, ahead of the usual wording:
+# what sbin/event-notify.sh sends with.
+caption=""
+if [ "$1" = "--caption" ]; then
+	caption=$2
+	shift 2
+fi
+
 # What to send, in the order the answers are allowed to win: the caller's file,
 # the caller's word, then the configuration. Same contract as sbin/telegram,
 # which is what lets sbin/motion-notify.sh hand all three senders one capture.
@@ -80,7 +88,14 @@ case "$1" in
 	mode=image
 	shift
 	;;
+--text)
+	# A message rather than a picture, read from stdin, as sbin/telegram has it.
+	mode=text
+	shift
+	;;
 esac
+[ -n "$caption" ] && max_message="${caption}
+${max_message}"
 
 clip_seconds=$max_video_seconds
 case "$clip_seconds" in
@@ -91,7 +106,13 @@ esac
 
 filename="$(hostname -s | tr ' ' '-')"-"$(date +'%Y%m%d-%H%M%S')"
 
-if [ -n "$1" ]; then
+if [ "$mode" = "text" ]; then
+	max_message=$(cat)
+	if [ -z "$max_message" ]; then
+		echo "Nothing to send"
+		exit 1
+	fi
+elif [ -n "$1" ]; then
 	# A path is a file somebody else made -- the recording majestic has just
 	# closed, or the one capture the movement worker shares between senders.
 	# It belongs to the caller, so it is never put in the workdir and never
@@ -103,45 +124,32 @@ if [ -n "$1" ]; then
 	fi
 elif [ "$mode" = "clip" ] ||
 	{ [ "$mode" = "config" ] && [ "$max_video" = "true" ]; }; then
-	# The camera records this one itself. No card and no recorder needed --
-	# /video.mp4 holds the muxer up for as long as the request is open.
+	# record-clip has the camera record it, and stops where memory runs short.
 	snapshot=$workdir/${filename}.mp4
-	http=$(curl --silent --show-error \
-		--max-time $((clip_seconds + 30)) \
-		--dump-header "$workdir/clip.head" \
-		--output "$snapshot" --write-out '%{http_code}' \
-		"localhost/video.mp4?pre=${clip_seconds}&duration=${clip_seconds}")
-	rc=$?
-
-	# curl writes the status the moment the headers arrive, so a transfer that
-	# stalls or hits the deadline after a 200 leaves a partial file behind a
-	# successful-looking code. Its exit status is what says the body arrived
-	# whole, and a half-written video is worse than none: it plays up to the
-	# point where it stops and nothing about it says it was cut.
-	if [ "$rc" -ne 0 ]; then
-		echo "The clip did not arrive whole (curl exit ${rc})"
+	why=$(/usr/sbin/record-clip "$clip_seconds" "$snapshot")
+	case $? in
+	0) echo "Recorded ${clip_seconds}s" ;;
+	2)
+		# A picture instead, where there is memory to make one.
+		echo "$why"
+		/usr/sbin/record-clip --room || exit 1
+		snapshot=''
+		;;
+	*)
+		echo "$why"
 		exit 1
-	fi
-	if [ "$http" != "200" ] || [ ! -s "$snapshot" ]; then
-		echo "The camera would not record a clip (HTTP ${http:-none})"
-		exit 1
-	fi
-
-	# An ABSENT run-up header is not a run-up of zero, it is a camera that did
-	# not say, so the sentence loses the clause rather than inventing a figure.
-	run_up=$(sed -n 's/^[Xx]-[Pp]re[Rr]oll-[Ss]econds:[[:space:]]*\([0-9][0-9]*\).*/\1/p' \
-		"$workdir/clip.head")
-	if [ -n "$run_up" ]; then
-		echo "Recorded ${clip_seconds}s, run-up ${run_up}s"
-	else
-		echo "Recorded ${clip_seconds}s"
-	fi
+		;;
+	esac
 else
+	snapshot=''
+fi
+
+if [ "$mode" != text ] && [ -z "$snapshot" ]; then
 	snapshot=$workdir/${filename}.jpg
-	wget -q -T1 localhost/image.jpg -O "$snapshot"
+	wget -q -T1 localhost/image.jpg -O "$snapshot" || rm -f "$snapshot"
 
 	if [ ! -s "$snapshot" ]; then
-		echo "Snapshot file not found"
+		echo "The camera did not give a whole picture"
 		exit 1
 	fi
 fi
@@ -169,72 +177,81 @@ mx_curl() {
 	curl --silent --show-error --connect-timeout 30 --max-time 120 "$@"
 }
 
-# Step one: ask for somewhere to put it.
-#
-# The answer differs by kind, and that is the whole reason these are not one
-# code path. For a video the reply carries the token that the message will
-# reference; for an image it carries only a URL, and the token comes back from
-# the upload itself. Measured against the live service, not inferred: a video
-# slot answers {"url","token"} and an image slot answers {"url"}.
-slot=$(mx_curl -X POST -H "Authorization: ${max_token}" \
-	"${max_server}/uploads?type=${kind}")
-upload_url=$(printf '%s' "$slot" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p' | sed 's/\\\//\//g')
+# Steps one and two, for a picture or a clip: the file goes up before the
+# message that names it.
+attach() {
+	# Step one: ask for somewhere to put it.
+	#
+	# The answer differs by kind, and that is the whole reason these are not one
+	# code path. For a video the reply carries the token that the message will
+	# reference; for an image it carries only a URL, and the token comes back from
+	# the upload itself. Measured against the live service, not inferred: a video
+	# slot answers {"url","token"} and an image slot answers {"url"}.
+	slot=$(mx_curl -X POST -H "Authorization: ${max_token}" \
+		"${max_server}/uploads?type=${kind}")
+	upload_url=$(printf '%s' "$slot" | sed -n 's/.*"url":"\([^"]*\)".*/\1/p' | sed 's/\\\//\//g')
 
-if [ -z "$upload_url" ]; then
-	echo "MAX would not take an upload (${slot})"
-	exit 1
-fi
-# The upload host is the reply's choice, so it may not step down from the
-# server's own https to cleartext.
-case "$max_server" in
-https://*)
-	case "$upload_url" in
-	https://*) ;;
-	*)
-		echo "MAX offered an upload address that is not https; nothing was sent"
+	if [ -z "$upload_url" ]; then
+		echo "MAX would not take an upload (${slot})"
 		exit 1
+	fi
+	# The upload host is the reply's choice, so it may not step down from the
+	# server's own https to cleartext.
+	case "$max_server" in
+	https://*)
+		case "$upload_url" in
+		https://*) ;;
+		*)
+			echo "MAX offered an upload address that is not https; nothing was sent"
+			exit 1
+			;;
+		esac
 		;;
 	esac
-	;;
-esac
 
-if [ "$kind" = video ]; then
-	token=$(printf '%s' "$slot" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-fi
+	if [ "$kind" = video ]; then
+		token=$(printf '%s' "$slot" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+	fi
 
-# Step two: the bytes. The upload host is not the API host and does not answer
-# in JSON for a video -- it returns <retval>1</retval> -- so nothing is parsed
-# out of this for that kind. For an image this reply is where the token is.
-up=$(mx_curl -X POST \
-	-F "file=@${snapshot};filename=$(basename "$snapshot")" "$upload_url")
-rc=$?
-if [ "$rc" -ne 0 ]; then
-	echo "The upload to MAX did not finish (curl exit ${rc})"
-	exit 1
-fi
+	# Step two: the bytes. The upload host is not the API host and does not answer
+	# in JSON for a video -- it returns <retval>1</retval> -- so nothing is parsed
+	# out of this for that kind. For an image this reply is where the token is.
+	up=$(mx_curl -X POST \
+		-F "file=@${snapshot};filename=$(basename "$snapshot")" "$upload_url")
+	rc=$?
+	if [ "$rc" -ne 0 ]; then
+		echo "The upload to MAX did not finish (curl exit ${rc})"
+		exit 1
+	fi
 
-if [ "$kind" = image ]; then
-	token=$(printf '%s' "$up" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
-fi
+	if [ "$kind" = image ]; then
+		token=$(printf '%s' "$up" | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')
+	fi
 
-if [ -z "$token" ]; then
-	echo "MAX did not say where the upload went (${up})"
-	exit 1
-fi
+	if [ -z "$token" ]; then
+		echo "MAX did not say where the upload went (${up})"
+		exit 1
+	fi
+}
+[ "$mode" = "text" ] || attach
 
 # The caption goes inside JSON, so it is encoded rather than pasted. A
 # backslash, a quote or a control character in an operator's own wording would
 # otherwise produce a body the service rejects -- and the wording is whatever
 # somebody typed on the page, or hand-edited into the file afterwards.
 #
-# Newlines first and separately: they cannot be deleted like the other control
+# Newlines last and separately: they cannot be deleted like the other control
 # characters, because deleting one runs the words either side of it together.
-# A line break in a caption is a space.
-esc_message=$(printf '%s' "$max_message" | tr '\n\r' '  ' |
+# A line break stays one, as the two characters JSON spells it with.
+esc_message=$(printf '%s' "$max_message" | tr '\r' ' ' |
 	sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/	/\\t/g' |
-	tr -d '\000-\010\013\014\016-\037')
+	tr -d '\000-\010\013\014\016-\037' |
+	awk '{ printf "%s%s", (NR > 1 ? "\\n" : ""), $0 }')
 
-body="{\"text\":\"${esc_message}\",\"attachments\":[{\"type\":\"${kind}\",\"payload\":{\"token\":\"${token}\"}}]}"
+attached=""
+[ "$mode" = "text" ] ||
+	attached=",\"attachments\":[{\"type\":\"${kind}\",\"payload\":{\"token\":\"${token}\"}}]"
+body="{\"text\":\"${esc_message}\"${attached}}"
 
 # Step three, and the one that can be too early. The service accepts the upload
 # before it has finished processing it, and answers attachment.not.ready until

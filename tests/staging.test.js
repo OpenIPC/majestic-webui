@@ -209,7 +209,10 @@ function load(pickedTransport, cfg, cfgDelay, wasmOk, srcs, srcDelay, store) {
 			setItem(k, v) { this.store[k] = String(v); },
 		},
 		apiFetch: () => Promise.reject(new Error('no network in tests')),
-		setTimeout, clearTimeout, setInterval, clearInterval,
+		// SOURCE_WAIT_MS is 12 s, and a test that waited it out would be most
+		// of this file's run.
+		setTimeout: (f, ms) => setTimeout(f, ms === 12000 ? 300 : ms),
+		clearTimeout, setInterval, clearInterval,
 		Promise: Promise,
 	};
 	vm.createContext(ctx);
@@ -1538,6 +1541,177 @@ const tick = () => new Promise((r) => setTimeout(r, 1700));
 		check('it opens on the webcam',
 			again.made[again.made.length - 1].opts.stream === 5,
 			String(again.made[again.made.length - 1].opts.stream));
+	}
+
+	// A failed trial leaves the picture on screen alone, which is right when
+	// the trial was another way of carrying it. Another source's picture is not
+	// what was asked for: kept, it plays on under a button naming the other
+	// camera, and nothing says so (OpenIPC/majestic#496, a board that sends
+	// only H.265).
+	const hevc = (camera, jpeg) => ({
+		camera: camera, kind: 'sensor', streams: [
+			{ id: 3 * camera, subtype: 'main', codec: 'h265', present: true, configured: true, rtsp: true },
+		].concat(jpeg ? [
+			{ id: 3 * camera + 2, subtype: 'mjpeg', codec: 'mjpeg', present: true, configured: true, rtsp: false },
+		] : []),
+	});
+	const press = (env, n) => {
+		const inputs = env.el('mj-source').kids.filter(k => k.tag === 'input');
+		inputs[n].checked = true;
+		inputs[n].fire('change');
+	};
+	const last = (env) => env.made[env.made.length - 1];
+
+	group('another source is walked to the rung that plays it');
+	{
+		const env = load('mse', {}, 0, true, [hevc(0), hevc(1)]);
+		await tick();
+		last(env).say('mjpeg', 'undecodable h265');
+		const old = last(env);
+		old.say('playing');
+		check('the first source is decoded in software', old.kind === 'wasm', old.kind);
+
+		press(env, 1);
+		check('the second starts at the top of the chain', last(env).kind === 'mse', last(env).kind);
+		last(env).say('mjpeg', 'undecodable h265');
+		check('and goes on to the decoder', last(env).kind === 'wasm' && last(env) !== old, last(env).kind);
+		check('for its own stream', last(env).opts.stream === 3, String(last(env).opts.stream));
+		check('with the old picture up until then', !old.destroyed);
+		last(env).say('playing');
+		check('and gone after', old.destroyed);
+	}
+
+	group('from WebRTC, which the second source cannot use');
+	{
+		const env = load('webrtc', {}, 0, true, [hevc(0), hevc(1)]);
+		await tick();
+		const old = last(env);
+		old.say('playing');
+		press(env, 1);
+		last(env).say('fallback', 'no H.265 in the offer');
+		check('MSE is next', last(env).kind === 'mse' && last(env).opts.stream === 3, last(env).kind);
+		env.chosen = null;
+		last(env).say('mjpeg', 'undecodable h265');
+		check('then the decoder', last(env).kind === 'wasm', last(env).kind);
+		check('and the refusal is not unlearned from the old source',
+			env.chosen === null, String(env.chosen));
+	}
+
+	group('a second source nothing can play');
+	{
+		// With an MJPEG stream of its own, that; without, the note. Never the
+		// camera being left.
+		const env = load('mse', { 'jpeg.enabled': true }, 0, false, [hevc(0, true), hevc(1, true)]);
+		env.multipart = true;
+		await tick();
+		last(env).say('mjpeg', 'undecodable h265');
+		const old = last(env);
+		old.say('playing');
+		check('the first source fell to its MJPEG', old.kind === 'multipart', old.kind);
+		press(env, 1);
+		last(env).say('mjpeg', 'undecodable h265');
+		check('the second falls to its own', last(env) !== old && last(env).kind === 'multipart' &&
+			last(env).opts.camera === 1, last(env).kind + ' ' + last(env).opts.camera);
+		last(env).say('mjpeg', 'unreachable');
+		check('which failing too takes the old picture down', old.destroyed);
+		check('and says why', env.el('mj-note').style.display !== 'none' &&
+			/decode the .*H265/.test(env.el('mj-note-why').textContent),
+			env.el('mj-note-why').textContent);
+	}
+
+	const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+	// Two H.265 sensors, the first decoded in software, the second pressed.
+	const pressed = async (srcs, cfg) => {
+		const env = load('mse', cfg || {}, 0, true, srcs || [hevc(0), hevc(1)]);
+		await tick();
+		last(env).say('mjpeg', 'undecodable h265');
+		last(env).say('playing');
+		env.old = last(env);
+		press(env, 1);
+		return env;
+	};
+
+	group('a second source that sends nothing');
+	{
+		const env = await pressed();
+		last(env).say('nosignal');
+		check('is waited for', !env.old.destroyed);
+		await wait(400);
+		check('but not for ever behind the first one\u2019s picture', env.old.destroyed);
+		check('and the note says so', /not sending/.test(env.el('mj-note-why').textContent),
+			env.el('mj-note-why').textContent);
+	}
+	{
+		const env = await pressed();
+		last(env).say('mjpeg', 'undecodable h265');
+		last(env).say('playing');
+		const now = last(env);
+		await wait(400);
+		check('one that plays is left alone', !now.destroyed && last(env) === now);
+	}
+
+	group('the first source has no say in how the second is tried');
+	{
+		const env = await pressed();
+		last(env).say('mjpeg', 'undecodable h265');
+		last(env).say('mjpeg', 'unreachable');
+		for (let f = 100; f < 160; f += 20) {
+			env.old.opts.onStats({ transport: 'wasm', framesDecoded: f });
+		}
+		await wait(1100);
+		check('its frames do not refill the retries', last(env).kind === 'wasm' && last(env) !== env.old);
+		last(env).say('mjpeg', 'unreachable');
+		const n = env.made.length;
+		await wait(1300);
+		check('so the second wait is the longer one', env.made.length === n, String(env.made.length - n));
+	}
+	{
+		const env = await pressed();
+		const trial = last(env);
+		env.old.say('mjpeg', 'decoder-error');
+		check('its end does not end the trial', !trial.destroyed && last(env) === trial);
+		trial.say('mjpeg', 'undecodable h265');
+		check('which goes on from there', last(env).kind === 'wasm' && last(env).opts.stream === 3);
+		last(env).say('playing');
+		check('to a picture', !last(env).destroyed && env.old.destroyed);
+	}
+	{
+		// The configuration names camera 0's codec.
+		const h264 = { camera: 0, kind: 'sensor', streams: [
+			{ id: 0, subtype: 'main', codec: 'h264', present: true, configured: true, rtsp: true }] };
+		const env = load('mse', { 'video0.codec': 'h264' }, 0, true, [h264, hevc(1)]);
+		await tick();
+		last(env).say('playing');
+		press(env, 1);
+		last(env).say('mjpeg', 'mse-error');
+		check('nor in what codec it is', last(env).kind === 'wasm', last(env).kind);
+	}
+
+	group('a channel picked before the second source has a picture');
+	{
+		const two = (c) => { const s = hevc(c); s.streams.push(
+			{ id: 3 * c + 1, subtype: 'sub', codec: 'h265', present: true, configured: true, rtsp: true }); return s; };
+		const env = await pressed([two(0), two(1)], { 'video1.enabled': true });
+		env.old.streamSet = null;
+		const to = env.el('mj-stream-0').checked ? 1 : 0;
+		env.el('mj-stream-' + to).checked = true;
+		env.el('mj-stream-' + to).fire('change');
+		check('is asked of the second', last(env).opts.stream === 3 + to, String(last(env).opts.stream));
+		check('and not of the first one\u2019s player', env.old.streamSet === null && !env.old.destroyed,
+			String(env.old.streamSet));
+	}
+
+	group('the same source keeps its picture when a trial fails');
+	{
+		const env = load('mse', {}, 0, true, [hevc(0), hevc(1)]);
+		await tick();
+		press(env, 1);
+		last(env).say('playing');
+		const old = last(env), made = env.made.length;
+		pickWebRTC(env);
+		last(env).say('fallback', 'no H.265 in the offer');
+		check('nothing else is tried', env.made.length === made + 1, String(env.made.length - made));
+		check('and it plays on', !old.destroyed);
 	}
 
 	group('a source that has been unplugged is not waited for');
