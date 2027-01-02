@@ -93,12 +93,18 @@ Pragma: no-cache
 					<li class="nav-item"><a class="nav-link" href="live.cgi"><% page_label live %></a></li>
 					<!-- Top level rather than under a menu: browsing an archive is
 					     a viewing job like Live, and the File Manager route it
-					     replaces was the thing nobody found. Same card guard as
-					     the SD Card entry below — a camera with no card cannot
-					     record, so the page would only ever show its empty state.
-					     Any MMC disk, not just mmcblk0 (has_mmc_card). -->
+					     replaces was the thing nobody found. An SD card is the
+					     usual storage, but records.path may point at an internal
+					     eMMC partition, a USB stick or a network mount, so the
+					     guard is the card OR an existing configured recordings
+					     directory. has_mmc_card is asked once per page and
+					     the SD Card entry below still uses the same answer. -->
 					<% _has_mmc=""; has_mmc_card && _has_mmc=1
-					if [ -n "$_has_mmc" ]; then %>
+					_has_recordings="$_has_mmc"
+					if [ -z "$_has_recordings" ] && has_recording_path; then
+						_has_recordings=1
+					fi
+					if [ -n "$_has_recordings" ]; then %>
 						<li class="nav-item"><a class="nav-link" href="recordings.cgi"><% page_label recordings %></a></li>
 					<% fi %>
 					<li class="nav-item dropdown">

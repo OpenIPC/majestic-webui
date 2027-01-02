@@ -386,7 +386,7 @@
 			.then(function (j) {
 				if (token !== dayToken) return;
 				if (!j || j.source === 'unreadable') {
-					if (j) state.motionWhy = 'Motion — the card could not be read';
+					if (j) state.motionWhy = 'Motion — the recording storage could not be read';
 					renderMotion();
 					return;
 				}
@@ -1123,6 +1123,20 @@
 	// have to be the same answers.
 	function cardWritable() { return SV.writable(state.card, state.recorder, state.prefix); }
 
+	// Whether the archive is known to live on the card the SD-card endpoint
+	// describes. records.path may point at another mounted filesystem (an
+	// internal eMMC partition, a USB stick, a network mount), and the wording
+	// and links here follow what the shared verdict says about the same two
+	// inputs: a card reported with a mountpoint that does not contain the
+	// configured prefix is somewhere else, and is not the archive's storage.
+	// A card that could not be asked has no mountpoint to compare with, and
+	// storage-verdict calls that unknown, not "not the card" -- so the
+	// sentence and the SD-card button here must not disagree about it. That
+	// is why this asks SV.onCard() rather than re-deriving the answer.
+	function onSdCard() {
+		return SV.onCard(state.card, state.prefix);
+	}
+
 	// Why there is no new footage, said on the page people actually arrive at.
 	// The sentences are storage-verdict.js's, which is also what the banner on
 	// every other page says; this page takes the long form of them, and the
@@ -1156,9 +1170,13 @@
 	// Kernel complaints about the card, when the endpoint found any. Never
 	// rendered as reassurance: the ring buffer is small, so an error that
 	// stopped recording this morning has usually scrolled out of it by now.
+	//
+	// They are the SD card's kernel messages, though: an archive on a network
+	// mount is not described by them, and printing the slot's errors under a
+	// sentence about the share is a diagnosis of the wrong disk.
 	function cardKernelLines() {
 		const d = state.card;
-		if (!d || !d.fsErrors || !d.fsErrors.length) return '';
+		if (!onSdCard() || !d || !d.fsErrors || !d.fsErrors.length) return '';
 		return '<div class="mt-2"><div class="x-small text-secondary mb-1">Recent kernel messages about this card:</div>' +
 			'<pre class="x-small mb-0" style="white-space:pre-wrap">' + esc(d.fsErrors.join('\n')) + '</pre></div>';
 	}
@@ -1180,10 +1198,12 @@
 		// a page, and btn-danger is the class main.js hangs a confirm() off, so
 		// it was one initAll() timing accident away from asking "Are you sure?"
 		// before letting anyone read the card's own page.
-		el.innerHTML = mjNotice('danger', msg, {
-			body: cardKernelLines(),
-			acts: '<a class="btn btn-sm btn-primary" href="sdcard.cgi">Open the SD card page</a>',
-		});
+		el.innerHTML = onSdCard()
+			? mjNotice('danger', msg, {
+				body: cardKernelLines(),
+				acts: '<a class="btn btn-sm btn-primary" href="sdcard.cgi">Open the SD card page</a>',
+			})
+			: mjNotice('danger', msg, { body: cardKernelLines() });
 	}
 
 	// Same numbers and the same bar as the SD card page, because it is the same
@@ -1195,7 +1215,11 @@
 		if (!card || !el) return;
 		// Hidden rather than left standing: a card unmounted while the page is
 		// open would otherwise keep showing the space it had when it left.
-		if (!d || !d.mounted || !d.totalKb) { card.hidden = true; return; }
+		// And hidden unless the archive is on that card: a camera recording to
+		// a network share with a card still in the slot would otherwise draw
+		// the card's usage beside these clips and estimate how much footage is
+		// left from the wrong disk's free space.
+		if (!onSdCard() || !d || !d.mounted || !d.totalKb) { card.hidden = true; return; }
 		const total = d.totalKb * 1024, used = d.usedKb * 1024;
 		const rec = Math.min(d.recBytes || 0, used);
 		const other = Math.max(0, used - rec), free = Math.max(0, total - used);
@@ -1880,8 +1904,10 @@
 					: cardWritable()
 						? '<span class="ms-auto badge text-bg-success">Recording</span>'
 						: '<span class="ms-auto badge text-bg-secondary" ' +
-							'title="Recording is switched on, but the SD card\'s state could not be read">' +
-							'Recording — card unknown</span>') +
+							'title="Recording is switched on, but the ' +
+							(onSdCard() ? 'SD card\'s' : 'recording storage\'s') +
+							' state could not be read">' +
+							'Recording — ' + (onSdCard() ? 'card' : 'storage') + ' unknown</span>') +
 			'<span class="small text-secondary">' + zoneNote + '</span>';
 
 		if (prev) $id('rec-prev').addEventListener('click', function () { goDay(prev); });
@@ -1975,7 +2001,7 @@
 		}).catch(function () {
 			btn.disabled = false;
 			btn.textContent = 'Save clip';
-			note('Could not assemble the clip — the card may be busy. Try a shorter range.', 'danger');
+			note('Could not assemble the clip — the recording storage may be busy. Try a shorter range.', 'danger');
 		});
 	}
 
@@ -2456,7 +2482,9 @@
 	function enableSwitch() {
 		return '<div class="form-check form-switch mt-3 mb-0">' +
 			'<input class="form-check-input" type="checkbox" role="switch" id="rec-enable">' +
-			'<label class="form-check-label" for="rec-enable">Start recording to the SD card</label>' +
+			'<label class="form-check-label" for="rec-enable">' +
+			(onSdCard() ? 'Start recording to the SD card' : 'Start recording') +
+			'</label>' +
 			'</div><div class="small mt-1" id="rec-enable-err"></div>';
 	}
 
@@ -2544,13 +2572,19 @@
 	// without picking one. Polling carries on underneath, so a recorder that was
 	// merely slow still lands its clip and the page moves on by itself.
 	function stalledNote() {
+		const on = onSdCard();
+		// The filesystem-health endpoint describes the SD device only. For an
+		// archive elsewhere, do not claim its storage reported no fault; from
+		// here the fact is simply that no clip has arrived yet.
 		empty('<strong>Recording is on, but nothing has been written.</strong> ' +
-			'No clip has reached <code>' + esc(state.prefix) + '</code>, and the card ' +
-			'reports no fault. Either the camera cannot write there, or it is running ' +
+			'No clip has reached <code>' + esc(state.prefix) + '</code>' +
+			(on ? ', and the card reports no fault.' : '.') +
+			' Either the camera cannot write there, or it is running ' +
 			'a firmware that only starts recording when it starts — old enough that ' +
 			'switching records on does not take effect until it is restarted.',
-			' <a href="sdcard.cgi">Check the SD card</a> or ' +
-			'<a href="restart.cgi">restart the camera</a>.',
+			on ? ' <a href="sdcard.cgi">Check the SD card</a> or ' +
+				'<a href="restart.cgi">restart the camera</a>.'
+				: ' <a href="restart.cgi">restart the camera</a>.',
 			'warning');
 	}
 
@@ -2567,7 +2601,7 @@
 		return Promise.all([loadConfig(), loadPulse()]).then(function () {
 			if (!state.prefix) {
 				return empty('<strong>Recording is not configured.</strong> No recording path is set, so there is nothing to browse. ',
-					'<a href="sdcard.cgi">Set up the SD card</a>.');
+					'<a href="camera.cgi">Recording settings</a>.');
 			}
 			return Promise.all([loadDays(), loadCard(), loadRecorder()]).then(function () {
 				if (!state.days.length) {
@@ -2576,6 +2610,7 @@
 					// Only when the card is fine is an empty archive really about
 					// whether recording is switched on.
 					const bad = cardTrouble();
+					const on = onSdCard();
 					// A card that only needs preparing is not really an error —
 					// it is step one of setting recording up, and all of it fits
 					// here. Where that is the case the alert carries the button
@@ -2588,8 +2623,11 @@
 					empty(bad ||
 						(state.enabled
 							? '<strong>Nothing recorded yet.</strong> Recording is on, but no clips have been written to <code>' + esc(state.prefix) + '</code> yet.'
-							: '<strong>Recording is off.</strong> The camera is not writing to the card, so there is nothing to browse.'),
-						' <a href="sdcard.cgi">SD card</a>' + (bad ? cardKernelLines() : '') +
+							: '<strong>Recording is off.</strong> The camera is not writing to ' +
+								(on ? 'the card' : 'the recording storage') +
+								', so there is nothing to browse.'),
+						(on ? ' <a href="sdcard.cgi">SD card</a>' : '') +
+						(bad ? cardKernelLines() : '') +
 						(fix ? fixButton(fix) : '') + (canStart ? enableSwitch() : ''),
 						bad ? 'danger' : 'secondary');
 					if (fix) wireFix(fix);

@@ -13,7 +13,8 @@
 #
 #     . "$(dirname "$0")/../p/majestic.sh"
 
-# mj_cfg <dotted.key> -- what the camera is RUNNING on, on stdout.
+# mj_cfg <dotted.key> [timeout] -- what the camera is RUNNING on, on stdout.
+# The timeout is curl's -m value in seconds; two seconds by default.
 #
 # Three answers, because two is not enough:
 #
@@ -45,7 +46,8 @@ mj_cfg() {
 	# The body and the status code in one round trip. The code goes last and
 	# is split off from the right, so a value containing the separator -- an
 	# OSD template can contain anything -- still comes back whole.
-	_mj_r=$(curl -s -m 2 -w '|%{http_code}' \
+	_mj_t="${2:-2}"
+	_mj_r=$(curl -s -m "$_mj_t" -w '|%{http_code}' \
 		"http://127.0.0.1/api/v1/get?key=$1" 2>/dev/null) || return 2
 	_mj_code=${_mj_r##*|}
 	case "$_mj_code" in
